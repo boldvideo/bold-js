@@ -515,11 +515,15 @@ to interrupt a pending read.
 - `bold.ai.chat(options: ChatOptions)` - Conversational Q&A (library-wide or video-scoped)
 - `bold.ai.search(options: SearchOptions)` - Semantic search with AI summary
 - `bold.ai.recommendations(options: RecommendationsOptions)` - Topic-based video recommendations
-- `bold.ai.getConversation(id: string, options?: GetConversationOptions)` - Retrieve history; optional viewer/access/focus for bound conversations, one-argument open-mode call unchanged
-- `bold.ai.listConversations(options: ListConversationsOptions): Promise<ConversationList>` - List a viewer's conversations, newest first, within the credential's visibility; server-only key, not a verified AI access key
+- `bold.ai.getConversation(id: string, options?: GetConversationOptions)` - Retrieve history; optional viewer/access/focus for bound conversations, or no options needed when using `getAccessToken`
+- `bold.ai.listConversations(options?: ListConversationsOptions | TokenListConversationsOptions): Promise<ConversationList>` - List a viewer's conversations, newest first; requires `viewer` with a server API key (`GET /api/v1/ai/conversations`), or accepts optional `{ limit, offset }` with a `getAccessToken` client (`GET /api/v1/ai/chat`)
+- `bold.ai.deleteConversation(id: string, options?: DeleteConversationOptions): Promise<void>` - Delete a library conversation (`DELETE /api/v1/ai/chat/:id`)
+- `bold.ai.createAccessToken(options: CreateAIAccessTokenOptions): Promise<AIAccessToken>` - Server-only: mint a short-lived signed AI access token (`bat_...`) via `POST /api/v1/ai/tokens`
+- `bold.ai.clearAccessToken(): void` / `bold.ai.refreshAccessToken(): Promise<string>` - Clear or force-refresh the cached token from `getAccessToken`
+- `isAccessScopeChangedError(error: unknown): error is AIAPIError` - Type guard for `409 ai_access_scope_changed`
 - `bold.ai.rateMessage(messageId: string, feedback: { rating: 'up' | 'down'; reasons?: FeedbackReason[]; note?: string }): Promise<MessageFeedback>` - Rate an assistant message
 - `bold.ai.clearRating(messageId: string): Promise<void>` - Remove an assistant message's rating
-- `bold.ai.voice.createSession(options: VoiceSessionOptions): VoiceSession` - Synchronous, single-use browser voice handle
+- `bold.ai.voice.createSession(options: VoiceSessionOptions): VoiceSession` - Synchronous, single-use browser voice handle (supports `getAccessToken` with single 401 retry)
 
 **Deprecated aliases** (still work):
 - `bold.ai.ask()` -> use `chat()`
@@ -618,9 +622,17 @@ Changed grants or changed/dropped focus require a new conversation: recheck
 entitlements and omit conversationId on the next request, rather than retrying or
 broadening the rejected conversation. Unbound old history is unavailable while
 gated; bound history stays protected even after disabling the setting.
-Legacy video-only chat, search, recommendations, voice and conversation listing
-are unavailable while gated; use unified chat with focus. No cross-conversation
-memory is used.
+Legacy video-only chat is unavailable while gated. For direct browser streaming
+without proxying SSE, mint a short-lived signed `bat_...` token on your server
+with `serverBold.ai.createAccessToken({ viewer, access, ttlSeconds })` and pass
+`getAccessToken` to `createClient({ getAccessToken })` (or
+`createClient(publicApiKey, { getAccessToken })`). The SDK caches the token in
+memory, refreshes proactively before expiry, deduplicates concurrent fetches, and
+retries once on HTTP 401 across `chat`, `listConversations`, `getConversation`,
+`deleteConversation`, `search`, `recommendations`, and `voice.createSession`.
+Use `isAccessScopeChangedError(err)` to detect `409 ai_access_scope_changed` and
+start a fresh conversation, and call `bold.ai.clearAccessToken()` on sign-out.
+No cross-conversation memory is used while gated.
 
 getConversation(id, options) uses viewer as a plain query value and access/focus
 as URL-encoded JSON with the same snake_case wire fields as POST. Absent fields

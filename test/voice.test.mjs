@@ -614,3 +614,31 @@ test('pagehide during permission silently settles start and stops late tracks', 
   assert.deepEqual(statuses, ['connecting']);
   assert.deepEqual(ended, []);
 });
+
+test('getAccessToken authenticates voice sessions with Bearer token and retries once on 401', async t => {
+  let tokenCalls = 0;
+  const b = browser(t, {
+    fetch: (_url, init) => {
+      if (init.headers.Authorization === 'Bearer bat_voice_expired') {
+        return Response.json({ code: 'unauthorized', message: 'Expired' }, { status: 401 });
+      }
+      return Response.json({
+        session_id: 'sess-bat', sdp: 'v=0\r\nm=audio 9\r\n', max_seconds: 60, idle_seconds: 30,
+      });
+    },
+  });
+
+  const session = createClient({
+    baseURL: 'https://example.test/custom/api/v1',
+    getAccessToken: () => (++tokenCalls === 1 ? 'bat_voice_expired' : 'bat_voice_fresh'),
+  }).ai.voice.createSession({ videoId: 'lesson/one' });
+  b.sessions.push(session);
+
+  await session.start();
+  assert.equal(session.status, 'live');
+  assert.equal(session.sessionId, 'sess-bat');
+  assert.equal(tokenCalls, 2);
+  assert.equal(b.requests.length, 2);
+  assert.equal(b.requests[0].headers.Authorization, 'Bearer bat_voice_expired');
+  assert.equal(b.requests[1].headers.Authorization, 'Bearer bat_voice_fresh');
+});

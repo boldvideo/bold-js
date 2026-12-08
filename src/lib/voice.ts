@@ -320,16 +320,37 @@ function createSession(config: AIConfig, options: VoiceSessionOptions): VoiceSes
       const sdp = peer.localDescription?.sdp;
       if (!sdp) throw new Error('Voice connection did not produce an SDP offer');
       const base = config.baseURL.endsWith('/') ? config.baseURL : `${config.baseURL}/`;
+      const voiceUrl = new URL('ai/voice/sessions', base);
+      const voicePayload = JSON.stringify({ video_id: videoId, sdp, viewer, viewer_profile: viewerProfile });
       startedAt = performance.now();
+
+      async function postVoiceSession(headers: Record<string, string>): Promise<Response> {
+        try {
+          return await fetch(voiceUrl, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Accept: 'application/json', ...headers },
+            body: voicePayload,
+            signal,
+          });
+        } catch (error) { throw new VoiceAPIError(undefined, undefined, error); }
+      }
+
       let response: Response;
-      try {
-        response = await fetch(new URL('ai/voice/sessions', base), {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', Accept: 'application/json', ...config.headers },
-          body: JSON.stringify({ video_id: videoId, sdp, viewer, viewer_profile: viewerProfile }),
-          signal,
-        });
-      } catch (error) { throw new VoiceAPIError(undefined, undefined, error); }
+      const manager = config.accessToken;
+      if (manager) {
+        const token = await manager.getToken();
+        if (cancelled()) return;
+        response = await postVoiceSession({ ...config.headers, Authorization: `Bearer ${token}` });
+        if (cancelled()) return;
+        if (response.status === 401) {
+          manager.invalidate(token);
+          const freshToken = await manager.getToken();
+          if (cancelled()) return;
+          response = await postVoiceSession({ ...config.headers, Authorization: `Bearer ${freshToken}` });
+        }
+      } else {
+        response = await postVoiceSession(config.headers);
+      }
       if (cancelled()) return;
       const body = await response.json().catch(() => null);
       if (cancelled()) return;

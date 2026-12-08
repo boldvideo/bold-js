@@ -4,12 +4,14 @@ import { fetchVideo, fetchVideos, searchVideos, fetchSettings, fetchPlaylist, fe
 import { fetchViewers, fetchViewer, lookupViewer, createViewer, updateViewer, fetchViewerProgress, fetchProgress, saveProgress } from './viewers'
 import { searchCommunity, listPosts, getPost, createPost, updatePost, setPostPinned, deletePost, reactToPost, createComment, updateComment, deleteComment, reactToComment, listMentions, unreadMentionCount, markMentionsRead } from './community'
 import { trackEvent, trackPageView, trackEngagement } from './tracking'
-import { createAI } from './ai'
+import { createAI, type AIClient, type AIConfig, type TokenAIClient } from './ai'
+import { createAccessTokenManager } from './ai-access-token'
 import { DEFAULT_API_BASE_URL } from './constants'
 import { createNotifications } from './notifications'
 import { createSessionManagement } from './session-management'
 import { createConversationStarters } from './conversation-starters'
 import { createMcp } from './mcp'
+import type { GetAIAccessToken } from './types'
 
 export type ClientOptions = {
   baseURL?: string
@@ -21,20 +23,28 @@ export type ClientOptions = {
    * pin and unpin posts. Never expose it to a browser.
    */
   adminApiKey?: string
+  /**
+   * Callback returning a short-lived signed AI access token (`bat_...`)
+   * minted by your backend. When provided, `bold.ai.*` requests authenticate
+   * with `Authorization: Bearer <token>`, cache the token in memory, refresh
+   * proactively before expiry, and retry once on HTTP 401.
+   */
+  getAccessToken?: GetAIAccessToken
 }
 
-function createClient(apiKey: string, options: ClientOptions = {}) {
-  if (!apiKey || typeof apiKey !== 'string') {
-    throw new Error('API key is missing or invalid');
-  }
+export type AccessTokenClientOptions = Omit<ClientOptions, 'getAccessToken'> & {
+  getAccessToken: GetAIAccessToken
+}
 
-  const { debug = false, headers = {} } = options;
+function buildClient(apiKey: string | undefined, options: ClientOptions) {
+  const { debug = false, headers = {}, getAccessToken } = options;
+  const requestHeaders: Record<string, string> = apiKey
+    ? { Authorization: apiKey, ...headers }
+    : { ...headers };
+
   const apiClientOptions = {
     baseURL: options.baseURL ?? DEFAULT_API_BASE_URL,
-    headers: {
-      Authorization: apiKey,
-      ...headers,
-    },
+    headers: requestHeaders,
   };
 
   let apiClient: AxiosInstance;
@@ -50,9 +60,10 @@ function createClient(apiKey: string, options: ClientOptions = {}) {
     .map(() => Math.random().toString(36)[2])
     .join("");
 
-  const aiConfig = {
+  const aiConfig: AIConfig = {
     baseURL: apiClientOptions.baseURL,
     headers: apiClientOptions.headers,
+    ...(getAccessToken ? { accessToken: createAccessTokenManager(getAccessToken) } : {}),
   };
 
   return {
@@ -110,4 +121,38 @@ function createClient(apiKey: string, options: ClientOptions = {}) {
   };
 }
 
+export type BoldClient = ReturnType<typeof buildClient>;
+export type BoldTokenClient = Omit<BoldClient, 'ai'> & { ai: TokenAIClient };
+
+function createClient(options: AccessTokenClientOptions): BoldTokenClient;
+function createClient(apiKey: string, options: ClientOptions & { getAccessToken: GetAIAccessToken }): BoldTokenClient;
+function createClient(apiKey: string, options?: ClientOptions): BoldClient;
+function createClient(
+  apiKeyOrOptions: string | AccessTokenClientOptions,
+  maybeOptions: ClientOptions = {},
+): BoldClient | BoldTokenClient {
+  let apiKey: string | undefined;
+  let options: ClientOptions;
+
+  if (typeof apiKeyOrOptions === 'object' && apiKeyOrOptions !== null) {
+    if (typeof apiKeyOrOptions.getAccessToken !== 'function') {
+      throw new Error('API key or getAccessToken is missing or invalid');
+    }
+    apiKey = undefined;
+    options = apiKeyOrOptions;
+  } else {
+    if (!apiKeyOrOptions || typeof apiKeyOrOptions !== 'string') {
+      throw new Error('API key is missing or invalid');
+    }
+    if (maybeOptions.getAccessToken !== undefined && typeof maybeOptions.getAccessToken !== 'function') {
+      throw new TypeError('getAccessToken must be a function');
+    }
+    apiKey = apiKeyOrOptions;
+    options = maybeOptions;
+  }
+
+  return buildClient(apiKey, options);
+}
+
 export { createClient };
+export type { AIClient, TokenAIClient };
