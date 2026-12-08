@@ -1,5 +1,12 @@
 export { createClient } from "./lib/client";
-export type { ClientOptions } from "./lib/client";
+export type {
+  ClientOptions,
+  AccessTokenClientOptions,
+  BoldClient,
+  BoldTokenClient,
+  AIClient,
+  TokenAIClient,
+} from "./lib/client";
 export { createAuthClient } from "./lib/auth";
 export type { AuthClientOptions, AuthRequestOptions } from "./lib/auth";
 export { DEFAULT_API_BASE_URL, DEFAULT_INTERNAL_API_BASE_URL } from "./lib/constants";
@@ -78,7 +85,13 @@ export type {
   RecommendResponse,
   Conversation,
   GetConversationOptions,
+  DeleteConversationOptions,
   ListConversationsOptions,
+  TokenListConversationsOptions,
+  AIAccessToken,
+  CreateAIAccessTokenOptions,
+  AIAccessTokenResult,
+  GetAIAccessToken,
   ConversationList,
   ConversationSummary,
   ConversationVideo,
@@ -173,7 +186,7 @@ export {
 export { NotificationsAPIError } from "./lib/notifications";
 export { ConversationStartersAPIError, isAnsweredStarter } from "./lib/conversation-starters";
 export { CommunityAPIError } from "./lib/community";
-export { AIAPIError } from "./lib/ai";
+export { AIAPIError, isAccessScopeChangedError } from "./lib/ai";
 export { McpAPIError } from "./lib/mcp";
 export { VoiceAPIError } from "./lib/voice";
 export { appendVoiceCaption, splitVoiceTimestamps } from "./lib/voice-captions";

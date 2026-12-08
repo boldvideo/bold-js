@@ -894,9 +894,64 @@ grants or a changed/dropped focus video require a **new conversation**: omit
 retry the old conversation or silently broaden access to work around rejection.
 
 Unbound older conversations are unavailable while gated. Bound conversations
-remain protected even after the setting is disabled. While gated, legacy
-video-only chat, search, recommendations, voice and conversation listing are
-unavailable; use unified `chat` with `focus`. Cross-conversation memory is not used.
+remain protected even after the setting is disabled. For direct browser streaming
+without proxying SSE through your backend, mint short-lived signed AI access tokens
+(`bat_...`) on your server and pass `getAccessToken` to `createClient`:
+
+```typescript
+// Server endpoint (e.g. GET /api/bold-token) — keep the verified-access key server-side.
+const serverBold = createClient(process.env.BOLD_VERIFIED_AI_KEY!);
+const token = await serverBold.ai.createAccessToken({
+  viewer: session.user.id,
+  access: {
+    answer: ownedCourseCollections,
+    point: secondaryOwnedCollections,
+    mention: [{ collectionId: lockedCollectionId, offer: 'pro-membership' }],
+  },
+  ttlSeconds: 1800, // 60–3600s, defaults to 1800s
+});
+// Return { token: token.token, expiresAt: token.expiresAt } with Cache-Control: private, no-store
+```
+
+```typescript
+// Browser client — streams directly from Bold with automatic caching, proactive
+// refresh before expiry, and a single retry on HTTP 401.
+import { createClient, isAccessScopeChangedError } from '@boldvideo/bold-js';
+
+const bold = createClient({
+  getAccessToken: async () => {
+    const res = await fetch('/api/bold-token');
+    return res.json(); // accepts { token, expiresAt }, { token, expires_at }, or a token string
+  },
+});
+
+// Direct streaming chat, history, deletion, search, recommendations, and voice:
+const page = await bold.ai.listConversations({ limit: 20 });
+const history = await bold.ai.getConversation(conversationId);
+await bold.ai.deleteConversation(conversationId);
+
+try {
+  const stream = await bold.ai.chat({ prompt, conversationId, focus: { videoId } });
+  for await (const event of stream) {
+    if (event.type === 'text_delta') appendText(event.delta);
+    if (event.type === 'pointers') setPointers(event.pointers);
+    if (event.type === 'locked_matches') setLockedMatches(event.lockedMatches);
+  }
+} catch (error) {
+  if (isAccessScopeChangedError(error)) {
+    // Viewer entitlements changed — start a fresh conversation seamlessly.
+    await bold.ai.refreshAccessToken();
+    const freshStream = await bold.ai.chat({ prompt, focus: { videoId } });
+  }
+}
+
+// Clear cached token on sign-out or entitlement change:
+bold.ai.clearAccessToken();
+```
+
+You can also pass `getAccessToken` alongside a public API key (`createClient(publicApiKey, { getAccessToken })`) so videos/playlists use your public key while all `bold.ai.*` calls authenticate with short-lived `bat_` tokens.
+
+With a `bat_` token, `chat`, `listConversations`, `getConversation`, `deleteConversation`, `search`, `recommendations`, and `voice.createSession` all work directly while gated, strictly bounded to the token's `access` grants. Without a `bat_` token, non-chat routes remain unavailable while gated (`403 verified_ai_route_unsupported`). Cross-conversation memory is not used while gated.
 
 **Handling gate failures.** Rejections arrive as JSON before an SSE stream starts,
 so catch the awaited `chat`/`getConversation` call. `AIAPIError` exposes optional
@@ -1136,8 +1191,10 @@ to 0 (minimum 0).
 
 HTTP failures throw `AIAPIError`, as with `getConversation`: missing viewer is
 400 (`viewer_required`), unknown viewer is 404 (`viewer_not_found`), and disabled
-AI is 403 (`feature_disabled`). Keys requiring verified AI access are not supported
-on this route and return 403 (`verified_ai_route_unsupported`).
+AI is 403 (`feature_disabled`). When `createClient` is configured with
+`getAccessToken`, `listConversations({ limit?, offset? })` omits `viewer` and
+queries the token-scoped conversation list (`GET /api/v1/ai/chat`) automatically.
+To delete a library conversation, call `bold.ai.deleteConversation(conversationId, options?)`.
 
 ### Rate an AI Answer
 

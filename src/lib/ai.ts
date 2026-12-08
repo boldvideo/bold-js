@@ -1,10 +1,12 @@
-import type { AIEvent, AIResponse, AIChatResponse, AIRetrievalResponse, ChatOptions, GetConversationOptions, ListConversationsOptions, ConversationList, SearchOptions, RecommendationsOptions, RecommendationsResponse, AskOptions, RecommendOptions, RecommendResponse, Conversation, FeedbackReason, MessageFeedback, ImageInput, MultimodalCapability } from './types';
+import type { AIEvent, AIResponse, AIChatResponse, AIRetrievalResponse, ChatOptions, GetConversationOptions, DeleteConversationOptions, ListConversationsOptions, TokenListConversationsOptions, ConversationList, SearchOptions, RecommendationsOptions, RecommendationsResponse, AskOptions, RecommendOptions, RecommendResponse, Conversation, FeedbackReason, MessageFeedback, ImageInput, MultimodalCapability, AIAccessToken, CreateAIAccessTokenOptions } from './types';
 import { camelizeKeys } from '../util/camelize';
 import { createVoice } from './voice';
+import type { AccessTokenManager } from './ai-access-token';
 
 export interface AIConfig {
   baseURL: string;
   headers: Record<string, string>;
+  accessToken?: AccessTokenManager;
 }
 
 /**
@@ -51,6 +53,48 @@ async function httpError(method: string, url: URL, response: Response): Promise<
     return undefined;
   });
   return new AIAPIError(method, url.toString(), response, undefined, body);
+}
+
+/**
+ * Type guard for `409 ai_access_scope_changed`, thrown when a viewer's
+ * entitlements change and they attempt to continue a previously scope-bound
+ * conversation. Start a new conversation (omit `conversationId`) to recover.
+ */
+export function isAccessScopeChangedError(error: unknown): error is AIAPIError {
+  return error instanceof AIAPIError && error.status === 409 && error.code === 'ai_access_scope_changed';
+}
+
+function throwIfAborted(signal?: AbortSignal): void {
+  if (!signal?.aborted) return;
+  if (signal.reason !== undefined) throw signal.reason;
+  throw new DOMException('The operation was aborted.', 'AbortError');
+}
+
+async function withAccessTokenRetry<T>(
+  config: AIConfig,
+  signal: AbortSignal | undefined,
+  request: (headers: Record<string, string>) => Promise<T>,
+): Promise<T> {
+  const manager = config.accessToken;
+  if (!manager) {
+    return request(config.headers);
+  }
+
+  throwIfAborted(signal);
+  const token = await manager.getToken();
+  throwIfAborted(signal);
+
+  try {
+    return await request({ ...config.headers, Authorization: `Bearer ${token}` });
+  } catch (error) {
+    if (error instanceof AIAPIError && error.status === 401 && !signal?.aborted) {
+      manager.invalidate(token);
+      const freshToken = await manager.getToken();
+      throwIfAborted(signal);
+      return request({ ...config.headers, Authorization: `Bearer ${freshToken}` });
+    }
+    throw error;
+  }
 }
 
 /**
@@ -164,20 +208,24 @@ async function streamRequest(
 ): Promise<AsyncIterable<AIEvent>> {
   const url = buildURL(config.baseURL, path);
 
-  const response = await fetch(url, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'Accept': 'text/event-stream',
-      ...config.headers,
-    },
-    body: JSON.stringify(body),
-    signal,
-  });
+  const response = await withAccessTokenRetry(config, signal, async headers => {
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Accept': 'text/event-stream',
+        ...headers,
+      },
+      body: JSON.stringify(body),
+      signal,
+    });
 
-  if (!response.ok) {
-    throw await httpError('POST', url, response);
-  }
+    if (!res.ok) {
+      throw await httpError('POST', url, res);
+    }
+
+    return res;
+  });
 
   return parseSSE(response);
 }
@@ -190,29 +238,45 @@ async function jsonRequest<T = AIResponse>(
   body: Record<string, unknown> | undefined,
   config: AIConfig,
   method: 'POST' | 'DELETE' = 'POST',
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  useAccessToken = true
 ): Promise<T> {
   const url = buildURL(config.baseURL, path);
+  const effectiveConfig = useAccessToken ? config : { baseURL: config.baseURL, headers: config.headers };
 
-  const response = await fetch(url, {
-    method,
-    headers: {
-      'Content-Type': 'application/json',
-      'Accept': 'application/json',
-      ...config.headers,
-    },
-    body: JSON.stringify(body),
-    signal,
+  return withAccessTokenRetry(effectiveConfig, signal, async headers => {
+    const response = await fetch(url, {
+      method,
+      headers: {
+        'Content-Type': 'application/json',
+        'Accept': 'application/json',
+        ...headers,
+      },
+      body: JSON.stringify(body),
+      signal,
+    });
+
+    if (!response.ok) {
+      throw await httpError(method, url, response);
+    }
+
+    if (response.status === 204) return undefined as T;
+
+    const raw = await response.json();
+    return camelizeKeys(raw, { preserveMapKeys: ['citation_map'] }) as T;
   });
+}
 
-  if (!response.ok) {
-    throw await httpError(method, url, response);
+function appendConversationQueryParams(
+  url: URL,
+  options?: GetConversationOptions & Pick<ListConversationsOptions, 'limit' | 'offset'>
+): void {
+  if (options?.viewer !== undefined) url.searchParams.set('viewer', options.viewer);
+  if (options?.limit !== undefined) url.searchParams.set('limit', String(options.limit));
+  if (options?.offset !== undefined) url.searchParams.set('offset', String(options.offset));
+  for (const [key, value] of Object.entries(chatScopeParams(options ?? {}))) {
+    url.searchParams.set(key, JSON.stringify(value));
   }
-
-  if (response.status === 204) return undefined as T;
-
-  const raw = await response.json();
-  return camelizeKeys(raw, { preserveMapKeys: ['citation_map'] }) as T;
 }
 
 /**
@@ -224,27 +288,50 @@ async function getRequest<T>(
   options?: GetConversationOptions & Pick<ListConversationsOptions, 'limit' | 'offset'>
 ): Promise<T> {
   const url = buildURL(config.baseURL, path);
-  if (options?.viewer !== undefined) url.searchParams.set('viewer', options.viewer);
-  if (options?.limit !== undefined) url.searchParams.set('limit', String(options.limit));
-  if (options?.offset !== undefined) url.searchParams.set('offset', String(options.offset));
-  for (const [key, value] of Object.entries(chatScopeParams(options ?? {}))) {
-    url.searchParams.set(key, JSON.stringify(value));
-  }
+  appendConversationQueryParams(url, options);
 
-  const response = await fetch(url, {
-    method: 'GET',
-    headers: {
-      'Accept': 'application/json',
-      ...config.headers,
-    },
+  return withAccessTokenRetry(config, undefined, async headers => {
+    const response = await fetch(url, {
+      method: 'GET',
+      headers: {
+        'Accept': 'application/json',
+        ...headers,
+      },
+    });
+
+    if (!response.ok) {
+      throw await httpError('GET', url, response);
+    }
+
+    const raw = await response.json();
+    return camelizeKeys(raw, { preserveMapKeys: ['citation_map'] }) as T;
   });
+}
 
-  if (!response.ok) {
-    throw await httpError('GET', url, response);
-  }
+/**
+ * Make DELETE request to AI endpoint
+ */
+async function deleteRequest(
+  path: string,
+  config: AIConfig,
+  options?: DeleteConversationOptions
+): Promise<void> {
+  const url = buildURL(config.baseURL, path);
+  appendConversationQueryParams(url, options);
 
-  const raw = await response.json();
-  return camelizeKeys(raw, { preserveMapKeys: ['citation_map'] }) as T;
+  await withAccessTokenRetry(config, undefined, async headers => {
+    const response = await fetch(url, {
+      method: 'DELETE',
+      headers: {
+        'Accept': 'application/json',
+        ...headers,
+      },
+    });
+
+    if (!response.ok) {
+      throw await httpError('DELETE', url, response);
+    }
+  });
 }
 
 /**
@@ -517,6 +604,31 @@ export interface AIClient {
    */
   listConversations(options: ListConversationsOptions): Promise<ConversationList>;
 
+  /**
+   * Delete a library chat conversation by ID.
+   * With a `getAccessToken` client, no viewer/access options are required.
+   */
+  deleteConversation(conversationId: string, options?: DeleteConversationOptions): Promise<void>;
+
+  /**
+   * Server-only: mint a short-lived signed AI access token (`bat_...`) for one
+   * authenticated viewer and their explicit collection entitlements.
+   * Requires a server API key with verified AI access enabled.
+   */
+  createAccessToken(options: CreateAIAccessTokenOptions): Promise<AIAccessToken>;
+
+  /**
+   * Clear any cached AI access token returned by `getAccessToken`.
+   * Call when the viewer signs out or their entitlements change.
+   */
+  clearAccessToken(): void;
+
+  /**
+   * Force-refresh the cached AI access token via `getAccessToken` and return it.
+   * Throws if `getAccessToken` is not configured on this client.
+   */
+  refreshAccessToken(): Promise<string>;
+
   /** Rate an assistant message. */
   rateMessage(messageId: string, feedback: { rating: 'up' | 'down'; reasons?: FeedbackReason[]; note?: string }): Promise<MessageFeedback>;
 
@@ -553,6 +665,14 @@ export interface AIClient {
     file: File | Blob,
     limits: MultimodalCapability,
   ): { valid: boolean; error?: string };
+}
+
+/**
+ * AI client returned when `getAccessToken` is configured.
+ * `listConversations()` infers the viewer and access grants from the signed token.
+ */
+export interface TokenAIClient extends Omit<AIClient, 'listConversations'> {
+  listConversations(options?: TokenListConversationsOptions): Promise<ConversationList>;
 }
 
 /**
@@ -657,11 +777,72 @@ export function createAI(config: AIConfig): AIClient {
     if (!conversationId) {
       throw new Error('conversationId is required');
     }
-    return getRequest<Conversation>(`ai/chat/${conversationId}`, config, options);
+    return getRequest<Conversation>(
+      `ai/chat/${encodeURIComponent(conversationId)}`,
+      config,
+      config.accessToken ? undefined : options,
+    );
   }
 
-  async function listConversations(options: ListConversationsOptions): Promise<ConversationList> {
-    return getRequest<ConversationList>('ai/conversations', config, options);
+  async function listConversations(
+    options?: ListConversationsOptions | TokenListConversationsOptions,
+  ): Promise<ConversationList> {
+    if (config.accessToken) {
+      const page = await getRequest<ConversationList>('ai/chat', config, {
+        limit: options?.limit,
+        offset: options?.offset,
+      });
+      return {
+        ...page,
+        conversations: page.conversations.map(item => ({
+          ...item,
+          video: item.video ?? null,
+        })),
+      };
+    }
+    return getRequest<ConversationList>('ai/conversations', config, options as ListConversationsOptions);
+  }
+
+  async function deleteConversation(conversationId: string, options?: DeleteConversationOptions): Promise<void> {
+    if (!conversationId) {
+      throw new Error('conversationId is required');
+    }
+    await deleteRequest(
+      `ai/chat/${encodeURIComponent(conversationId)}`,
+      config,
+      config.accessToken ? undefined : options,
+    );
+  }
+
+  async function createAccessToken(options: CreateAIAccessTokenOptions): Promise<AIAccessToken> {
+    if (!config.headers.Authorization) {
+      throw new Error('createAccessToken requires a server API key passed to createClient(apiKey)');
+    }
+    if (!options?.viewer || typeof options.viewer !== 'string') {
+      throw new Error('viewer is required');
+    }
+
+    const scope = chatScopeParams({ access: options.access ?? {} });
+    const body: Record<string, unknown> = {
+      viewer: options.viewer,
+      access: scope.access ?? {},
+    };
+    if (options.ttlSeconds !== undefined) {
+      body.ttl_seconds = options.ttlSeconds;
+    }
+
+    return jsonRequest<AIAccessToken>('ai/tokens', body, config, 'POST', options.signal, false);
+  }
+
+  function clearAccessToken(): void {
+    config.accessToken?.clear();
+  }
+
+  async function refreshAccessToken(): Promise<string> {
+    if (!config.accessToken) {
+      throw new Error('getAccessToken is not configured on this client');
+    }
+    return config.accessToken.getToken({ forceRefresh: true });
   }
 
   async function rateMessage(messageId: string, feedback: { rating: 'up' | 'down'; reasons?: FeedbackReason[]; note?: string }): Promise<MessageFeedback> {
@@ -684,7 +865,11 @@ export function createAI(config: AIConfig): AIClient {
     recommendations: recommendations as AIClient['recommendations'],
     recommend: recommend as AIClient['recommend'],
     getConversation,
-    listConversations,
+    listConversations: listConversations as AIClient['listConversations'],
+    deleteConversation,
+    createAccessToken,
+    clearAccessToken,
+    refreshAccessToken,
     rateMessage,
     clearRating,
     imageFromFile,

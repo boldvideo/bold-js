@@ -779,6 +779,59 @@ export interface GetConversationOptions {
   focus?: ChatFocus;
 }
 
+/** Per-request identity and grants when deleting a gated conversation with a server API key. */
+export type DeleteConversationOptions = GetConversationOptions;
+
+/** Pagination options for listing conversations with a short-lived AI access token (`bat_...`). */
+export interface TokenListConversationsOptions {
+  /** Defaults to 20; the server clamps to 1..100. */
+  limit?: number;
+  /** Defaults to 0; the server enforces a minimum of 0. */
+  offset?: number;
+}
+
+/** Short-lived signed AI access token returned by POST /api/v1/ai/tokens. */
+export interface AIAccessToken {
+  /** Signed bearer token (`bat_...`) safe to pass to a browser for the authenticated viewer. */
+  token: string;
+  /** ISO-8601 UTC timestamp when the token expires. */
+  expiresAt: string;
+  /** Token lifetime in seconds. */
+  expiresIn: number;
+}
+
+/** Options for minting a short-lived signed AI access token on your server. */
+export interface CreateAIAccessTokenOptions {
+  /** Existing viewer UUID or external ID resolved from your authenticated session. */
+  viewer: string;
+  /** Explicit collection entitlements for this viewer (`answer`, `point`, `mention`). */
+  access: ChatAccess;
+  /** Optional lifetime in seconds (60 to 3600; defaults to 1800). */
+  ttlSeconds?: number;
+  /** Cancels the HTTP request when aborted. */
+  signal?: AbortSignal;
+}
+
+/**
+ * Value returned by a `getAccessToken` callback.
+ * Accepts a raw token string, the camelCase object returned by `bold.ai.createAccessToken()`,
+ * or the raw JSON object from `POST /api/v1/ai/tokens` (`expires_at` / `expires_in`).
+ */
+export type AIAccessTokenResult =
+  | string
+  | {
+      token: string;
+      expiresAt?: string | number | Date;
+      expires_at?: string | number | Date;
+      expiresIn?: number;
+      expires_in?: number;
+    };
+
+/** Async or sync callback returning a short-lived signed AI access token (`bat_...`). */
+export type GetAIAccessToken = () =>
+  | AIAccessTokenResult
+  | Promise<AIAccessTokenResult>;
+
 /** Explicit engagement attributed to an AI interaction. Independent of legacy trackEvent. */
 export type TrackEngagementOptions = {
   /** Interaction UUID returned by AI. Skip tracking when it is missing or null. */
