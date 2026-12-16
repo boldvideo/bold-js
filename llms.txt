@@ -212,6 +212,10 @@ from authenticated sessions. Handle `ViewerAPIError.status` without logging the 
 - `bold.viewers.completeProgress(viewerId, videoId)` - Mark an existing progress record complete and return `{ data: ViewerProgress }`
 - `bold.viewers.resetProgress(viewerId, videoId)` - Delete the record, returning `Promise<void>`. Missing progress returns 404.
 
+Serialize progress changes for each viewer/video pair. Completion and reset act
+on the current record. Never automatically replay these commands on a timeout.
+Read progress again and confirm the intent before changing a newer record.
+
 ```typescript
 // Example: Course platform integration
 const { data: viewer } = await bold.viewers.lookup({ externalId: 'user_123' });

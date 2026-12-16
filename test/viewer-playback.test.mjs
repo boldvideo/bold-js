@@ -101,6 +101,23 @@ test('provisioning retries a lost insert once, never links by email or accepts a
   assert.equal(requests.length, 8);
 });
 
+test('provisioning binds the profile to the subject before the lookup starts', async t => {
+  const { baseURL, people } = await recordings(t);
+  const { viewers } = createClient('fixture-server', { baseURL });
+  const profile = {
+    name: 'First', externalId: 'original', notifyPush: false, traits: { course: { level: 1 } },
+  };
+  const pending = viewers.findOrCreate(profile);
+  Object.assign(profile, { name: 'Second', externalId: 'different', notifyPush: true });
+  profile.traits.course.level = 2;
+  const { data } = await pending;
+  assert.equal(people.has('different'), false);
+  assert.equal(data.externalId, 'original');
+  assert.equal(data.name, 'First');
+  assert.equal(data.notifyPush, false);
+  assert.equal(data.traits.course.level, 1);
+});
+
 test('only the explicit pending code means wait for captions', async t => {
   const { baseURL } = await recordings(t);
   const { videos } = createClient('fixture-server', { baseURL });

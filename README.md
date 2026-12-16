@@ -246,6 +246,11 @@ existing record and an explicit call. Reset deletes the record and resolves
 to `undefined`. A subsequent read returns 404 until a new position is saved.
 Read `rateLimited` on your server so the response header is visible.
 
+Completion and reset target the current viewer/video pair. The SDK sends
+each command once. Serialize these actions per pair in your backend. After
+an ambiguous timeout, read progress again before deciding what to do. Blindly
+replaying a command can complete or delete a newer record from another device.
+
 Run `pnpm test:pack` in the SDK repository to install a fresh tarball and exercise
 two simulated sign-ins, signed playback, timed text and cross-device resume
 against a local HTTP fixture.

@@ -127,8 +127,12 @@ export function findOrCreateViewer(client: ApiClient) {
   const lookup = lookupViewer(client);
   const create = createViewer(client);
 
-  return async (data: FindOrCreateViewerData, request?: RequestOptions) => {
-    const { externalId } = data;
+  return async (data: FindOrCreateViewerData, options?: RequestOptions) => {
+    // The caller can reuse a sign-in object while lookup is in flight.
+    const profile = { ...data };
+    if (profile.traits) profile.traits = structuredClone(profile.traits);
+    const request = requestOptions(options);
+    const { externalId } = profile;
     if (typeof externalId !== 'string' || !externalId.trim()) {
       throw new Error('Viewer external ID is required');
     }
@@ -147,7 +151,7 @@ export function findOrCreateViewer(client: ApiClient) {
     }
 
     try {
-      return verified(await create(data, request));
+      return verified(await create(profile, request));
     } catch (error) {
       if (!(error instanceof ViewerAPIError && error.status === 422)) throw error;
       // Another sign-in may have won the unique constraint. An email collision
