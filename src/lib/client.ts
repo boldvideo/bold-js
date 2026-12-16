@@ -1,7 +1,8 @@
 import axios from "axios";
 
-import { fetchVideo, fetchVideos, searchVideos, fetchSettings, fetchPlaylist, fetchPlaylists } from './fetchers'
-import { fetchViewers, fetchViewer, lookupViewer, createViewer, updateViewer, fetchViewerProgress, fetchProgress, saveProgress } from './viewers'
+import { fetchVideo, fetchVideos, fetchTranscriptVtt, searchVideos, fetchSettings, fetchPlaylist, fetchPlaylists } from './fetchers'
+import { fetchViewers, fetchViewer, lookupViewer, createViewer, findOrCreateViewer, updateViewer, fetchViewerProgress, fetchProgress, saveProgress, completeProgress, resetProgress } from './viewers'
+import { requestOptions } from './request-options'
 import { searchCommunity, listPosts, getPost, createPost, updatePost, setPostPinned, deletePost, reactToPost, createComment, updateComment, deleteComment, reactToComment, listMentions, unreadMentionCount, markMentionsRead } from './community'
 import { trackEvent, trackPageView, trackEngagement } from './tracking'
 import { createAI, type AIClient, type AIConfig, type TokenAIClient } from './ai'
@@ -11,9 +12,9 @@ import { createNotifications } from './notifications'
 import { createSessionManagement } from './session-management'
 import { createConversationStarters } from './conversation-starters'
 import { createMcp } from './mcp'
-import type { GetAIAccessToken } from './types'
+import type { GetAIAccessToken, RequestOptions } from './types'
 
-export type ClientOptions = {
+export type ClientOptions = RequestOptions & {
   baseURL?: string
   debug?: boolean
   headers?: Record<string, string>
@@ -43,6 +44,7 @@ function buildClient(apiKey: string | undefined, options: ClientOptions) {
     : { ...headers };
 
   const apiClientOptions = {
+    ...requestOptions(options),
     baseURL: options.baseURL ?? DEFAULT_API_BASE_URL,
     headers: requestHeaders,
   };
@@ -64,6 +66,7 @@ function buildClient(apiKey: string | undefined, options: ClientOptions) {
     videos: {
       list: fetchVideos(apiClient),
       get: fetchVideo(apiClient),
+      getTranscriptVtt: fetchTranscriptVtt(apiClient),
       search: searchVideos(apiClient),
     },
     playlists: {
@@ -75,10 +78,13 @@ function buildClient(apiKey: string | undefined, options: ClientOptions) {
       get: fetchViewer(apiClient),
       lookup: lookupViewer(apiClient),
       create: createViewer(apiClient),
+      findOrCreate: findOrCreateViewer(apiClient),
       update: updateViewer(apiClient),
       listProgress: fetchViewerProgress(apiClient),
       getProgress: fetchProgress(apiClient),
       saveProgress: saveProgress(apiClient),
+      completeProgress: completeProgress(apiClient),
+      resetProgress: resetProgress(apiClient),
     },
     notifications: createNotifications(apiClient),
     sessionManagement: createSessionManagement(apiClient),

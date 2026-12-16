@@ -72,6 +72,9 @@ createClient(apiKey: string, options?: ClientOptions)
 interface ClientOptions {
   baseURL?: string;                  // Default: 'https://app.boldvideo.io/api/v1/'
   debug?: boolean;                   // Only log legacy analytics event names (default: false)
+  timeout?: number;                  // Milliseconds per request
+  maxRedirects?: number;             // Node only. Zero rejects redirects
+  signal?: AbortSignal;              // Cancel requests
   headers?: Record<string, string>;  // Additional headers
   adminApiKey?: string;              // Server-only key for admin operations; for posts.setPinned use a community moderation key
 }
@@ -79,13 +82,18 @@ interface ClientOptions {
 
 ## Content Methods
 
-All content methods return `Promise<{ data: T }>`.
+Video and viewer methods accept a final `RequestOptions` argument with timeout,
+maxRedirects and signal overrides. For methods with optional filters, pass
+`undefined` for the filters when only setting transport options. Keep API keys
+on the server. Failures are silent. Never log raw exceptions, credentials,
+signed URLs, payloads or viewer identifiers.
 
 - `bold.settings(videoLimit?)` - Channel settings, menus, featured playlists
 - `bold.videos.list()` - List latest videos (default limit: 12)
 - `bold.videos.list(limit)` - List with numeric limit (backwards compatible)
 - `bold.videos.list(options)` - List with full options (see ListVideosOptions)
 - `bold.videos.get(id)` - Get video by ID or slug
+- `bold.videos.getTranscriptVtt(id)` - Returns `TranscriptVttResult` with `{ status: 'ready', data: string }` for timed WebVTT or `{ status: 'pending', data: null }` only for 404 transcript_not_ready. Other failures reject. Authorize the member before serving a video or captions.
 - `bold.videos.search(query)` - Search videos
 - `bold.playlists.list()` - List playlists
 - `bold.playlists.get(id)` - Get playlist with videos
@@ -183,22 +191,26 @@ tokens or tokenized URLs. Keep tenant API keys server-side.
 
 ## Viewers API
 
-Manage external users and track video progress. Returns `Promise<{ data: T }>` (consistent with other SDK methods).
+Manage external users and track video progress on your server. Derive viewer IDs
+from authenticated sessions. Handle `ViewerAPIError.status` without logging the error.
 
 ### Viewer CRUD
 
-- `bold.viewers.list()` - List all viewers
+- `bold.viewers.list({ page?, pageSize? }?)` - List identities with `meta` containing page, pageSize, totalEntries and totalPages. Track authenticated recording opens separately.
 - `bold.viewers.get(id)` - Get viewer by UUID
 - `bold.viewers.lookup({ externalId })` - Find viewer by external ID
 - `bold.viewers.lookup({ email })` - Find viewer by email
-- `bold.viewers.create({ name, email?, externalId?, traits? })` - Create viewer
+- `bold.viewers.create({ name, email?, externalId?, traits?, displayName?, firstName?, lastName?, avatarUrl?, notifyEmail?, notifyPush? })` - Create viewer
+- `bold.viewers.findOrCreate(data: FindOrCreateViewerData)` - Same fields as create with required externalId. Preserve the existing profile. Create on 404 and recheck the same ID once on 422. Never link by email.
 - `bold.viewers.update(id, { name?, email?, externalId?, traits? })` - Update viewer (traits replaced, not merged)
 
 ### Progress Tracking
 
 - `bold.viewers.listProgress(viewerId, { completed?, collectionId? }?)` - List progress records
 - `bold.viewers.getProgress(viewerId, videoId)` - Get progress for specific video
-- `bold.viewers.saveProgress(viewerId, videoId, { currentTime, duration })` - Upsert progress
+- `bold.viewers.saveProgress(viewerId, videoId, { currentTime, duration })` - Returns `SaveProgressResult` with data and rateLimited. When X-Rate-Limited is true the position is stale. Read this on the server. Saving the duration leaves completion unchanged.
+- `bold.viewers.completeProgress(viewerId, videoId)` - Mark an existing progress record complete and return `{ data: ViewerProgress }`
+- `bold.viewers.resetProgress(viewerId, videoId)` - Delete the record, returning `Promise<void>`. Missing progress returns 404.
 
 ```typescript
 // Example: Course platform integration

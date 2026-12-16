@@ -46,6 +46,24 @@ console.log(recs.guidance);
 
 ## API Reference
 
+### Server requests
+
+Keep the API key on your backend. For video and viewer calls, pass transport
+defaults to `createClient` or override them with a final `RequestOptions` argument.
+Timeouts apply to each request in milliseconds. Use a signal to cancel the whole
+operation. Set `maxRedirects: 0` to reject redirects in Node.
+
+```typescript
+const bold = createClient(process.env.BOLD_API_KEY!, { timeout: 8000, maxRedirects: 0 });
+const controller = new AbortController();
+const video = await bold.videos.get('video-id', { signal: controller.signal });
+```
+
+Failures are silent. Video requests retain their HTTP errors and viewer requests
+throw `ViewerAPIError` with a status when available. Handle errors in your app
+without printing exception objects, headers, signed URLs or viewer data.
+`debug: true` only prints legacy analytics event names.
+
 ### Videos
 
 ```typescript
@@ -77,6 +95,20 @@ const videoBySlug = await bold.videos.get('my-video-slug');
 // Search videos
 const results = await bold.videos.search('pricing strategies');
 ```
+
+### Timed captions
+
+```typescript
+const captions = await bold.videos.getTranscriptVtt('video-id', { timeout: 14000 });
+if (captions.status === 'ready') {
+  // captions.data is a WebVTT string, including the original cue timings.
+}
+```
+
+The transcript endpoint applies video access rules. Only a 404 with code
+`transcript_not_ready` returns `{ status: 'pending', data: null }`. Other errors
+reject. Check the member's access before serving media or captions, especially
+when using a server key that can see private or unpublished material.
 
 ### Secure playback
 
@@ -153,55 +185,70 @@ Manage external users and track their video watch progress. Ideal for course pla
 ### Viewer Management
 
 ```typescript
-// Create a viewer (e.g., when user signs up)
-const { data: viewer } = await bold.viewers.create({
+// Use a stable ID from a verified sign-in. Profile values apply only on creation.
+const { data: viewer } = await bold.viewers.findOrCreate({
   name: 'John Doe',
   externalId: 'user_123',  // Your platform's user ID
   email: 'john@example.com',
+  displayName: 'John',
+  notifyEmail: false,
   traits: { plan: 'pro', company_name: 'Acme Inc' }
 });
 
-// Find viewer by external ID (common for syncing users)
-const { data: viewer } = await bold.viewers.lookup({ externalId: 'user_123' });
-
-// Or find by email
-const { data: viewer } = await bold.viewers.lookup({ email: 'john@example.com' });
+// Look up an existing viewer without creating one
+const existing = await bold.viewers.lookup({ externalId: 'user_123' });
 
 // Update viewer
 await bold.viewers.update(viewer.id, { 
   traits: { plan: 'enterprise' }  // Note: traits are replaced, not merged
 });
 
-// List all viewers
-const { data: viewers } = await bold.viewers.list();
+// List one page of identities
+const { data: viewers, meta } = await bold.viewers.list({ page: 1, pageSize: 20 });
 ```
+
+`findOrCreate` looks up the external ID, creates on 404 and checks the same
+ID once on a 422 race. A duplicate email alone still fails with 422. It preserves
+existing profiles and notification choices. Both `create` and `findOrCreate`
+accept `displayName`, `firstName`, `lastName`, `avatarUrl`, `notifyEmail` and
+`notifyPush`. Use `lookup({ email })` for administrative searches only.
 
 ### Progress Tracking
 
 ```typescript
 // Save progress as video plays (call every 5-10 seconds)
-await bold.viewers.saveProgress(viewerId, videoId, {
+const saved = await bold.viewers.saveProgress(viewerId, videoId, {
   currentTime: 120,  // seconds
   duration: 600      // total video duration
 });
 
-// Mark video complete by setting currentTime = duration
-await bold.viewers.saveProgress(viewerId, videoId, {
-  currentTime: 600,
-  duration: 600
-});
+// If saved.rateLimited, saved.data is the previous position. Retry the latest position later.
 
 // Get progress for a specific video
 const { data: progress } = await bold.viewers.getProgress(viewerId, videoId);
 console.log(`${progress.percentage}% complete`);
 
 // List all progress for a viewer (e.g., for a course dashboard)
-const { data: progress, meta } = await bold.viewers.listProgress(viewerId, {
+const { data: records, meta } = await bold.viewers.listProgress(viewerId, {
   collectionId: 'course-collection-id',  // Filter to a course
   completed: false  // Only in-progress videos
 });
-console.log(`Completed ${meta.completed} of ${meta.total} videos`);
+
+// On completion, after the first save
+await bold.viewers.completeProgress(viewerId, videoId);
+
+// Only when the viewer asks to start over
+await bold.viewers.resetProgress(viewerId, videoId);
 ```
+
+Reaching the duration changes the percentage alone. Completion requires an
+existing record and an explicit call. Reset deletes the record and resolves
+to `undefined`. A subsequent read returns 404 until a new position is saved.
+Read `rateLimited` on your server so the response header is visible.
+
+Run `pnpm test:pack` in the SDK repository to install a fresh tarball and exercise
+two simulated sign-ins, signed playback, timed text and cross-device resume
+against a local HTTP fixture.
 
 ---
 

@@ -1,5 +1,6 @@
-import { Video, Playlist, Settings, ListVideosOptions } from "./types";
-import { AxiosInstance } from "axios";
+import type { Video, Playlist, Settings, ListVideosOptions, RequestOptions, TranscriptVttResult } from "./types";
+import { AxiosError, type AxiosInstance } from "axios";
+import { requestOptions } from "./request-options";
 import { camelizeKeys } from "../util/camelize";
 
 type Response<T> = {
@@ -19,9 +20,10 @@ function toQuery(params: Record<string, string | number | undefined>): string {
 
 async function get<TResponse>(
   client: ApiClient,
-  url: string
+  url: string,
+  request?: RequestOptions
 ): Promise<TResponse> {
-  const res = await client.get(url);
+  const res = await client.get(url, requestOptions(request));
   if (res.status !== 200) {
     throw new Error(`Unexpected response status: ${res.status}`);
   }
@@ -38,11 +40,12 @@ export function fetchSettings(client: ApiClient) {
 }
 
 export function fetchVideos(client: ApiClient) {
-  return async (arg: number | ListVideosOptions = 12) => {
+  return async (arg: number | ListVideosOptions = 12, request?: RequestOptions) => {
     if (typeof arg === "number") {
       return get<Response<Video[]>>(
         client,
-        `videos/latest${toQuery({ limit: arg })}`
+        `videos/latest${toQuery({ limit: arg })}`,
+        request
       );
     }
 
@@ -63,7 +66,8 @@ export function fetchVideos(client: ApiClient) {
           page,
           tag,
           collection_id: collectionId,
-        })}`
+        })}`,
+        request
       );
     }
 
@@ -80,14 +84,15 @@ export function fetchVideos(client: ApiClient) {
         tag,
         collection_id: collectionId,
         viewer_id: viewerId,
-      })}`
+      })}`,
+      request
     );
   };
 }
 
 export function searchVideos(client: ApiClient) {
-  return async (term: string) => {
-    return get<Response<Video[]>>(client, `videos?query=${term}`);
+  return async (term: string, request?: RequestOptions) => {
+    return get<Response<Video[]>>(client, `videos${toQuery({ query: term })}`, request);
   };
 }
 
@@ -97,8 +102,31 @@ export function searchVideos(client: ApiClient) {
  * @returns The video data
  */
 export function fetchVideo(client: ApiClient) {
-  return async (id: string) => {
-    return get<Response<Video>>(client, `videos/${id}`);
+  return async (id: string, request?: RequestOptions) => {
+    return get<Response<Video>>(client, `videos/${encodeURIComponent(id)}`, request);
+  };
+}
+
+export function fetchTranscriptVtt(client: ApiClient) {
+  return async (id: string, request?: RequestOptions): Promise<TranscriptVttResult> => {
+    if (!id) throw new Error("Video ID is required");
+    try {
+      // Default decoding keeps WebVTT intact and parses the API's JSON error responses.
+      const { data, status } = await client.get<string>(
+        `videos/${encodeURIComponent(id)}/transcript?format=vtt`,
+        requestOptions(request)
+      );
+      if (status !== 200 || typeof data !== "string" || !/^\uFEFF?WEBVTT(?:[ \t\r\n]|$)/.test(data)) {
+        throw new Error("Expected a WebVTT transcript");
+      }
+      return { status: "ready", data };
+    } catch (error) {
+      if (error instanceof AxiosError && error.response?.status === 404 &&
+          error.response.data?.code === "transcript_not_ready") {
+        return { status: "pending", data: null };
+      }
+      throw error;
+    }
   };
 }
 
