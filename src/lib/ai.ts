@@ -146,8 +146,8 @@ async function* parseSSE(response: Response): AsyncIterable<AIEvent> {
           if (event.type === 'message_complete' || event.type === 'error') {
             return;
           }
-        } catch (err) {
-          console.error('[bold-js] Failed to parse SSE JSON:', json, err);
+        } catch {
+          // Skip malformed events without logging private response content.
         }
       }
       

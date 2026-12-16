@@ -20,6 +20,7 @@
     "build": "tsup src/index.ts --format cjs,esm --dts --target es2020",
     "lint": "tsc",
     "test": "pnpm build && node --test test/*.test.mjs",
+    "test:pack": "pnpm build && node test/packed-sdk.mjs",
     "prepublishOnly": "pnpm run build"
   },
   "devDependencies": {

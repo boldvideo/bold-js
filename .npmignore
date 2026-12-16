@@ -17,6 +17,7 @@ pnpm-workspace.yaml
 .changeset
 .github
 .agents
+.humanlayer
 .amp
 test
 

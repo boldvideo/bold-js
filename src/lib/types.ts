@@ -1,3 +1,17 @@
+/** Transport settings for video and viewer calls. Per-request values override client defaults. */
+export type RequestOptions = {
+  /** Request timeout in milliseconds. Zero disables the timeout. */
+  timeout?: number;
+  /** Node HTTP adapter only. Set to zero to reject redirects. */
+  maxRedirects?: number;
+  /** Cancels the request, including subsequent steps of viewer provisioning. */
+  signal?: AbortSignal;
+};
+
+export type TranscriptVttResult =
+  | { status: 'ready'; data: string }
+  | { status: 'pending'; data: null };
+
 export type VideoAttachment = {
   id: string;
   title: string;
@@ -862,6 +876,13 @@ export type Viewer = {
   name: string;
   email?: string;
   externalId?: string;
+  displayName?: string | null;
+  firstName?: string | null;
+  lastName?: string | null;
+  avatarUrl?: string | null;
+  computedDisplayName?: string;
+  isAdmin?: boolean;
+  createdAt?: string;
   /** Key-value metadata. Keys must start with letter/underscore, contain only alphanumeric/underscore */
   traits?: Record<string, unknown>;
   insertedAt: string;
@@ -873,6 +894,7 @@ export type Viewer = {
  */
 export type ViewerProgress = {
   id: string;
+  createdAt?: string;
   viewerId: string;
   videoId: string;
   /** Current playback position in seconds */
@@ -903,6 +925,12 @@ export type ListProgressOptions = {
 export type CreateViewerData = {
   /** Display name (required) */
   name: string;
+  displayName?: string;
+  firstName?: string;
+  lastName?: string;
+  avatarUrl?: string;
+  notifyEmail?: boolean;
+  notifyPush?: boolean;
   /** Email address for lookup */
   email?: string;
   /** Your platform's user ID for lookup */
@@ -911,9 +939,19 @@ export type CreateViewerData = {
   traits?: Record<string, unknown>;
 };
 
-/**
- * Data for updating an existing viewer
- */
+/** Only the external ID identifies a viewer. Other values are used on creation only. */
+export type FindOrCreateViewerData = CreateViewerData & { externalId: string };
+
+export type ListViewersOptions = { page?: number; pageSize?: number };
+
+export type ViewerListMeta = {
+  page: number;
+  pageSize: number;
+  totalEntries: number;
+  totalPages: number;
+};
+
+/** Data for updating an existing viewer */
 export type UpdateViewerData = {
   name?: string;
   email?: string;
@@ -930,6 +968,13 @@ export type SaveProgressData = {
   currentTime: number;
   /** Total video duration in seconds (must be positive) */
   duration: number;
+};
+
+export type SaveProgressResult = {
+  /** The stored position, which may be older than the requested one. */
+  data: ViewerProgress;
+  /** True when the server returned X-Rate-Limited: true and skipped the write. */
+  rateLimited: boolean;
 };
 
 /**

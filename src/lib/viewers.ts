@@ -1,7 +1,13 @@
 import { AxiosInstance, AxiosError } from "axios";
-import { camelizeKeys, type CamelizeOptions } from "../util/camelize";
+import { requestOptions } from "./request-options";
+import { camelizeKeys } from "../util/camelize";
 import type {
   Viewer,
+  RequestOptions,
+  ListViewersOptions,
+  ViewerListMeta,
+  FindOrCreateViewerData,
+  SaveProgressResult,
   ViewerProgress,
   ListProgressOptions,
   CreateViewerData,
@@ -12,7 +18,8 @@ import type {
 
 type ApiClient = AxiosInstance;
 
-const VIEWER_CAMELIZE_OPTIONS: CamelizeOptions = { preserveKeys: ['traits'] };
+type ViewerResponse = { data: Viewer };
+type ProgressResponse = { data: ViewerProgress };
 
 export class ViewerAPIError extends Error {
   readonly status?: number;
@@ -35,45 +42,42 @@ export class ViewerAPIError extends Error {
   }
 }
 
-async function get<T>(client: ApiClient, url: string, options?: CamelizeOptions): Promise<T> {
+async function send<T>(
+  client: ApiClient,
+  method: 'GET' | 'POST' | 'PATCH' | 'DELETE',
+  url: string,
+  request?: RequestOptions,
+  data?: Record<string, unknown>
+) {
   try {
-    const res = await client.get(url);
-    return camelizeKeys(res.data, options) as T;
+    const res = await client.request<T>({ method, url, data, ...requestOptions(request) });
+    return { body: camelizeKeys(res.data, { preserveKeys: ['traits'] }), headers: res.headers };
   } catch (error) {
-    throw new ViewerAPIError('GET', url, error);
+    throw new ViewerAPIError(method, url, error);
   }
 }
 
-async function post<T>(client: ApiClient, url: string, data?: Record<string, unknown>, options?: CamelizeOptions): Promise<T> {
-  try {
-    const res = await client.post(url, data);
-    return camelizeKeys(res.data, options) as T;
-  } catch (error) {
-    throw new ViewerAPIError('POST', url, error);
-  }
+function viewerPath(id: string) {
+  if (!id) throw new Error('Viewer ID is required');
+  return `viewers/${encodeURIComponent(id)}`;
 }
-
-async function patch<T>(client: ApiClient, url: string, data: Record<string, unknown>, options?: CamelizeOptions): Promise<T> {
-  try {
-    const res = await client.patch(url, data);
-    return camelizeKeys(res.data, options) as T;
-  } catch (error) {
-    throw new ViewerAPIError('PATCH', url, error);
-  }
-}
-
-// --- Viewer CRUD ---
 
 export function fetchViewers(client: ApiClient) {
-  return async () => {
-    return get<{ data: Viewer[] }>(client, 'viewers', VIEWER_CAMELIZE_OPTIONS);
+  return async (options?: ListViewersOptions, request?: RequestOptions) => {
+    const params = new URLSearchParams();
+    if (options?.page !== undefined) params.set('page', String(options.page));
+    if (options?.pageSize !== undefined) params.set('page_size', String(options.pageSize));
+    const query = params.toString();
+    const url = query ? `viewers?${query}` : 'viewers';
+    const { body } = await send<{ data: Viewer[]; meta: ViewerListMeta }>(client, 'GET', url, request);
+    return body;
   };
 }
 
 export function fetchViewer(client: ApiClient) {
-  return async (id: string) => {
-    if (!id) throw new Error('Viewer ID is required');
-    return get<{ data: Viewer }>(client, `viewers/${id}`, VIEWER_CAMELIZE_OPTIONS);
+  return async (id: string, request?: RequestOptions) => {
+    const { body } = await send<ViewerResponse>(client, 'GET', viewerPath(id), request);
+    return body;
   };
 }
 
@@ -82,7 +86,7 @@ export type ViewerLookupParams =
   | { email: string; externalId?: never };
 
 export function lookupViewer(client: ApiClient) {
-  return async (params: ViewerLookupParams) => {
+  return async (params: ViewerLookupParams, request?: RequestOptions) => {
     const qs = new URLSearchParams();
     if ('externalId' in params && params.externalId) {
       qs.set('external_id', params.externalId);
@@ -93,73 +97,138 @@ export function lookupViewer(client: ApiClient) {
     if (!qs.toString()) {
       throw new Error('Either externalId or email is required');
     }
-    return get<{ data: Viewer }>(client, `viewers/lookup?${qs.toString()}`, VIEWER_CAMELIZE_OPTIONS);
+    const { body } = await send<ViewerResponse>(client, 'GET', `viewers/lookup?${qs}`, request);
+    return body;
   };
 }
 
 export function createViewer(client: ApiClient) {
-  return async (data: CreateViewerData) => {
+  return async (data: CreateViewerData, request?: RequestOptions) => {
     if (!data.name) throw new Error('Viewer name is required');
-    return post<{ data: Viewer }>(client, 'viewers', {
+    const { body } = await send<ViewerResponse>(client, 'POST', 'viewers', request, {
       viewer: {
         name: data.name,
         email: data.email,
         external_id: data.externalId,
         traits: data.traits,
+        display_name: data.displayName,
+        first_name: data.firstName,
+        last_name: data.lastName,
+        avatar_url: data.avatarUrl,
+        notify_email: data.notifyEmail,
+        notify_push: data.notifyPush,
+      },
+    });
+    return body;
+  };
+}
+
+export function findOrCreateViewer(client: ApiClient) {
+  const lookup = lookupViewer(client);
+  const create = createViewer(client);
+
+  return async (data: FindOrCreateViewerData, options?: RequestOptions) => {
+    // The caller can reuse a sign-in object while lookup is in flight.
+    const profile = { ...data };
+    if (profile.traits) profile.traits = structuredClone(profile.traits);
+    const request = requestOptions(options);
+    const { externalId } = profile;
+    if (typeof externalId !== 'string' || !externalId.trim()) {
+      throw new Error('Viewer external ID is required');
+    }
+
+    function verified(result: ViewerResponse) {
+      if (!result.data?.id || result.data.externalId !== externalId) {
+        throw new Error('Viewer external ID mismatch');
       }
-    }, VIEWER_CAMELIZE_OPTIONS);
+      return result;
+    }
+
+    try {
+      return verified(await lookup({ externalId }, request));
+    } catch (error) {
+      if (!(error instanceof ViewerAPIError && error.status === 404)) throw error;
+    }
+
+    try {
+      return verified(await create(profile, request));
+    } catch (error) {
+      if (!(error instanceof ViewerAPIError && error.status === 422)) throw error;
+      // Another sign-in may have won the unique constraint. An email collision
+      // alone is never proof of identity. Preserve the validation error on a miss.
+      try {
+        return verified(await lookup({ externalId }, request));
+      } catch (retryError) {
+        if (retryError instanceof ViewerAPIError && retryError.status === 404) throw error;
+        throw retryError;
+      }
+    }
   };
 }
 
 export function updateViewer(client: ApiClient) {
-  return async (id: string, data: UpdateViewerData) => {
-    if (!id) throw new Error('Viewer ID is required');
-    const body: Record<string, unknown> = {};
-    if (data.name !== undefined) body.name = data.name;
-    if (data.email !== undefined) body.email = data.email;
-    if (data.externalId !== undefined) body.external_id = data.externalId;
-    if (data.traits !== undefined) body.traits = data.traits;
-    return patch<{ data: Viewer }>(client, `viewers/${id}`, { viewer: body }, VIEWER_CAMELIZE_OPTIONS);
+  return async (id: string, data: UpdateViewerData, request?: RequestOptions) => {
+    const { body } = await send<ViewerResponse>(client, 'PATCH', viewerPath(id), request, {
+      viewer: { name: data.name, email: data.email, external_id: data.externalId, traits: data.traits },
+    });
+    return body;
   };
 }
 
-// --- Progress Tracking (flat methods) ---
+function progressPath(viewerId: string, videoId: string) {
+  const path = viewerPath(viewerId);
+  if (!videoId) throw new Error('Video ID is required');
+  return `${path}/progress/${encodeURIComponent(videoId)}`;
+}
 
 export function fetchViewerProgress(client: ApiClient) {
-  return async (viewerId: string, options?: ListProgressOptions) => {
-    if (!viewerId) throw new Error('Viewer ID is required');
+  return async (viewerId: string, options?: ListProgressOptions, request?: RequestOptions) => {
+    const path = `${viewerPath(viewerId)}/progress`;
     const params = new URLSearchParams();
     if (options?.completed !== undefined) params.set('completed', String(options.completed));
     if (options?.collectionId) params.set('collection_id', options.collectionId);
     const query = params.toString();
-    const url = query ? `viewers/${viewerId}/progress?${query}` : `viewers/${viewerId}/progress`;
-    return get<{ data: ViewerProgress[]; meta: ProgressListMeta }>(client, url);
+    const url = query ? `${path}?${query}` : path;
+    const { body } = await send<{ data: ViewerProgress[]; meta: ProgressListMeta }>(client, 'GET', url, request);
+    return body;
   };
 }
 
 export function fetchProgress(client: ApiClient) {
-  return async (viewerId: string, videoId: string) => {
-    if (!viewerId) throw new Error('Viewer ID is required');
-    if (!videoId) throw new Error('Video ID is required');
-    return get<{ data: ViewerProgress }>(client, `viewers/${viewerId}/progress/${videoId}`);
+  return async (viewerId: string, videoId: string, request?: RequestOptions) => {
+    const { body } = await send<ProgressResponse>(client, 'GET', progressPath(viewerId, videoId), request);
+    return body;
   };
 }
 
 export function saveProgress(client: ApiClient) {
-  return async (viewerId: string, videoId: string, data: SaveProgressData) => {
-    if (!viewerId) throw new Error('Viewer ID is required');
-    if (!videoId) throw new Error('Video ID is required');
+  return async (
+    viewerId: string, videoId: string, data: SaveProgressData, request?: RequestOptions
+  ): Promise<SaveProgressResult> => {
+    const path = progressPath(viewerId, videoId);
     if (!Number.isFinite(data.currentTime) || data.currentTime < 0) {
       throw new Error('currentTime must be a non-negative number');
     }
     if (!Number.isFinite(data.duration) || data.duration <= 0) {
       throw new Error('duration must be a positive number');
     }
-    return post<{ data: ViewerProgress }>(client, `viewers/${viewerId}/progress/${videoId}`, {
-      progress: {
-        current_time: data.currentTime,
-        duration: data.duration,
-      }
+    const { body, headers } = await send<ProgressResponse>(client, 'POST', path, request, {
+      progress: { current_time: data.currentTime, duration: data.duration },
     });
+    return { ...body, rateLimited: headers['x-rate-limited'] === 'true' };
+  };
+}
+
+export function completeProgress(client: ApiClient) {
+  return async (viewerId: string, videoId: string, request?: RequestOptions) => {
+    const path = `${progressPath(viewerId, videoId)}/complete`;
+    const { body } = await send<ProgressResponse>(client, 'POST', path, request);
+    return body;
+  };
+}
+
+export function resetProgress(client: ApiClient) {
+  return async (viewerId: string, videoId: string, request?: RequestOptions): Promise<void> => {
+    await send<void>(client, 'DELETE', progressPath(viewerId, videoId), request);
   };
 }

@@ -12,6 +12,8 @@ export type { AuthClientOptions, AuthRequestOptions } from "./lib/auth";
 export { DEFAULT_API_BASE_URL, DEFAULT_INTERNAL_API_BASE_URL } from "./lib/constants";
 export { streamUrl, muxPlayerProps, thumbnailUrl } from "./lib/playback";
 export type {
+  RequestOptions,
+  TranscriptVttResult,
   Video,
   PlaybackSource,
   ThumbnailOptions,
@@ -104,8 +106,12 @@ export type {
   ViewerProgress,
   ListProgressOptions,
   CreateViewerData,
+  FindOrCreateViewerData,
+  ListViewersOptions,
+  ViewerListMeta,
   UpdateViewerData,
   SaveProgressData,
+  SaveProgressResult,
   ProgressListMeta,
   // Session Management API
   AuthSessionPlatform,
