@@ -21,93 +21,73 @@ async function get<TResponse>(
   client: ApiClient,
   url: string
 ): Promise<TResponse> {
-  try {
-    const res = await client.get(url);
-    if (res.status !== 200) {
-      throw new Error(`Unexpected response status: ${res.status}`);
-    }
-    return camelizeKeys(res.data) as TResponse;
-  } catch (error) {
-    console.error(`Error fetching data from URL: ${url}`, error);
-    throw error;
+  const res = await client.get(url);
+  if (res.status !== 200) {
+    throw new Error(`Unexpected response status: ${res.status}`);
   }
+  return camelizeKeys(res.data) as TResponse;
 }
 
 export function fetchSettings(client: ApiClient) {
   return async (videoLimit = 12) => {
-    try {
-      return await get<Response<Settings>>(
-        client,
-        `settings?limit=${videoLimit}`
-      );
-    } catch (error) {
-      console.error(`Error fetching settings with limit: ${videoLimit}`, error);
-      throw error;
-    }
+    return get<Response<Settings>>(
+      client,
+      `settings?limit=${videoLimit}`
+    );
   };
 }
 
 export function fetchVideos(client: ApiClient) {
   return async (arg: number | ListVideosOptions = 12) => {
-    try {
-      if (typeof arg === "number") {
-        return await get<Response<Video[]>>(
-          client,
-          `videos/latest${toQuery({ limit: arg })}`
-        );
-      }
-
-      const opts = arg as ListVideosOptions;
-      const hasPage = "page" in opts && opts.page !== undefined;
-
-      if (hasPage && ("limit" in opts || "viewerId" in opts)) {
-        throw new Error(
-          "videos.list(): cannot use `page` with `limit` or `viewerId` (these belong to different endpoints)"
-        );
-      }
-
-      if (hasPage) {
-        const { page, tag, collectionId } = opts as { page?: number; tag?: string; collectionId?: string };
-        return await get<Response<Video[]>>(
-          client,
-          `videos${toQuery({
-            page,
-            tag,
-            collection_id: collectionId,
-          })}`
-        );
-      }
-
-      const { limit, tag, collectionId, viewerId } = opts as {
-        limit?: number;
-        tag?: string;
-        collectionId?: string;
-        viewerId?: string;
-      };
-      return await get<Response<Video[]>>(
+    if (typeof arg === "number") {
+      return get<Response<Video[]>>(
         client,
-        `videos/latest${toQuery({
-          limit: limit ?? 12,
+        `videos/latest${toQuery({ limit: arg })}`
+      );
+    }
+
+    const opts = arg as ListVideosOptions;
+    const hasPage = "page" in opts && opts.page !== undefined;
+
+    if (hasPage && ("limit" in opts || "viewerId" in opts)) {
+      throw new Error(
+        "videos.list(): cannot use `page` with `limit` or `viewerId` (these belong to different endpoints)"
+      );
+    }
+
+    if (hasPage) {
+      const { page, tag, collectionId } = opts as { page?: number; tag?: string; collectionId?: string };
+      return get<Response<Video[]>>(
+        client,
+        `videos${toQuery({
+          page,
           tag,
           collection_id: collectionId,
-          viewer_id: viewerId,
         })}`
       );
-    } catch (error) {
-      console.error(`Error fetching videos`, error);
-      throw error;
     }
+
+    const { limit, tag, collectionId, viewerId } = opts as {
+      limit?: number;
+      tag?: string;
+      collectionId?: string;
+      viewerId?: string;
+    };
+    return get<Response<Video[]>>(
+      client,
+      `videos/latest${toQuery({
+        limit: limit ?? 12,
+        tag,
+        collection_id: collectionId,
+        viewer_id: viewerId,
+      })}`
+    );
   };
 }
 
 export function searchVideos(client: ApiClient) {
   return async (term: string) => {
-    try {
-      return await get<Response<Video[]>>(client, `videos?query=${term}`);
-    } catch (error) {
-      console.error(`Error searching for videos with term: ${term}`, error);
-      throw error;
-    }
+    return get<Response<Video[]>>(client, `videos?query=${term}`);
   };
 }
 
@@ -118,33 +98,18 @@ export function searchVideos(client: ApiClient) {
  */
 export function fetchVideo(client: ApiClient) {
   return async (id: string) => {
-    try {
-      return await get<Response<Video>>(client, `videos/${id}`);
-    } catch (error) {
-      console.error(`Error fetching video with ID: ${id}`, error);
-      throw error;
-    }
+    return get<Response<Video>>(client, `videos/${id}`);
   };
 }
 
 export function fetchPlaylists(client: ApiClient) {
   return async () => {
-    try {
-      return await get<Response<Playlist[]>>(client, "playlists");
-    } catch (error) {
-      console.error("Error fetching playlists", error);
-      throw error;
-    }
+    return get<Response<Playlist[]>>(client, "playlists");
   };
 }
 
 export function fetchPlaylist(client: ApiClient) {
   return async (id: string) => {
-    try {
-      return await get<Response<Playlist>>(client, `playlists/${id}`);
-    } catch (error) {
-      console.error(`Error fetching playlist with ID: ${id}`, error);
-      throw error;
-    }
+    return get<Response<Playlist>>(client, `playlists/${id}`);
   };
 }

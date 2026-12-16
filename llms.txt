@@ -71,7 +71,7 @@ createClient(apiKey: string, options?: ClientOptions)
 
 interface ClientOptions {
   baseURL?: string;                  // Default: 'https://app.boldvideo.io/api/v1/'
-  debug?: boolean;                   // Log requests (default: false)
+  debug?: boolean;                   // Only log legacy analytics event names (default: false)
   headers?: Record<string, string>;  // Additional headers
   adminApiKey?: string;              // Server-only key for admin operations; for posts.setPinned use a community moderation key
 }

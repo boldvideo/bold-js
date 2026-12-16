@@ -85,7 +85,6 @@ function createSession(config: AIConfig, options: VoiceSessionOptions): VoiceSes
     if (disposed) return;
     try { callback?.(value); } catch {
       // A consumer callback must never prevent microphone cleanup or promise settlement.
-      console.error('[bold-js] Voice callback failed');
     }
   }
 
@@ -157,9 +156,6 @@ function createSession(config: AIConfig, options: VoiceSessionOptions): VoiceSes
     if (status !== 'connecting' && status !== 'live') return;
     const error = value instanceof Error ? value : new Error(String(value));
     rejectStart?.(error);
-    console.error('[bold-js] Voice session failed', {
-      name: error.name, status: error instanceof VoiceAPIError ? error.status : undefined,
-    });
     void end('error');
     notify(callbacks.onError, error);
   }

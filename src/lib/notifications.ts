@@ -33,16 +33,6 @@ export class NotificationsAPIError extends Error {
   }
 }
 
-function logNotificationsAPIError(
-  method: string,
-  error: NotificationsAPIError
-): void {
-  console.error("Bold notification API request failed", {
-    method,
-    status: error.status,
-  });
-}
-
 function notificationPreferencesPath(viewerId: string): string {
   if (!viewerId) throw new Error("Viewer ID is required");
   return `viewers/${encodeURIComponent(viewerId)}/notification-preferences`;
@@ -53,9 +43,7 @@ async function get<T>(client: ApiClient, url: string): Promise<T> {
     const res = await client.get(url);
     return camelizeKeys(res.data) as T;
   } catch (error) {
-    const notificationError = new NotificationsAPIError("GET", url, error);
-    logNotificationsAPIError("GET", notificationError);
-    throw notificationError;
+    throw new NotificationsAPIError("GET", url, error);
   }
 }
 
@@ -68,9 +56,7 @@ async function patch<T>(
     const res = await client.patch(url, data);
     return camelizeKeys(res.data) as T;
   } catch (error) {
-    const notificationError = new NotificationsAPIError("PATCH", url, error);
-    logNotificationsAPIError("PATCH", notificationError);
-    throw notificationError;
+    throw new NotificationsAPIError("PATCH", url, error);
   }
 }
 

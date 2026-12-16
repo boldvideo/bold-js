@@ -1,4 +1,4 @@
-import axios, { AxiosInstance } from "axios";
+import axios from "axios";
 
 import { fetchVideo, fetchVideos, searchVideos, fetchSettings, fetchPlaylist, fetchPlaylists } from './fetchers'
 import { fetchViewers, fetchViewer, lookupViewer, createViewer, updateViewer, fetchViewerProgress, fetchProgress, saveProgress } from './viewers'
@@ -47,14 +47,7 @@ function buildClient(apiKey: string | undefined, options: ClientOptions) {
     headers: requestHeaders,
   };
 
-  let apiClient: AxiosInstance;
-
-  try {
-    apiClient = axios.create(apiClientOptions);
-  } catch (error) {
-    console.error("Error creating API client", error);
-    throw error;
-  }
+  const apiClient = axios.create(apiClientOptions);
 
   const userId = [...Array(30)]
     .map(() => Math.random().toString(36)[2])

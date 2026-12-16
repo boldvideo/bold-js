@@ -156,7 +156,7 @@ bold.trackPageView()      // Track page views
 - Use TypeScript strict mode
 - camelCase for functions and variables
 - PascalCase for types and interfaces
-- Wrap API calls with try/catch and log errors
+- Propagate request errors silently. Never log transport objects, headers, URLs, viewer data or payloads.
 
 ## API Integration
 

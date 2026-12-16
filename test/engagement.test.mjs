@@ -84,7 +84,7 @@ for (const failure of ['http-failure', 'network-failure']) {
     const bold = createClient(failure, { baseURL });
     await assert.doesNotReject(bold.trackEngagement({ event: 'source_open', interactionId, openId, videoId: 'video-7' }));
     assert.equal(requests.length, 1);
-    assert.deepEqual(log.mock.calls.map(call => call.arguments), [['Bold SDK - Failed to track engagement']]);
+    assert.equal(log.mock.callCount(), 0);
   });
 }
 
@@ -102,7 +102,8 @@ test('legacy trackEvent keeps its payload, return value, and throttle independen
     t.after(() => descriptor ? Object.defineProperty(globalThis, key, descriptor) : delete globalThis[key]);
   }
   t.after(() => scheduled?.());
-  const bold = createClient('legacy-tenant', { baseURL });
+  const log = t.mock.method(console, 'log', () => {});
+  const bold = createClient('legacy-tenant', { baseURL, debug: true });
   const video = { id: 'legacy-video', title: 'Legacy title', duration: 300 };
   const event = { type: 'timeupdate', target: { currentTime: 127 } };
   assert.equal(bold.trackEvent(video, event), undefined);
@@ -111,6 +112,7 @@ test('legacy trackEvent keeps its payload, return value, and throttle independen
   // Legacy API is fire-and-forget; wait for the actual HTTP request, not its return value.
   for (let i = 0; requests.length < 2 && i < 100; i++) await delay(10);
   assert.equal(requests.length, 2);
+  assert.deepEqual(log.mock.calls.map(call => call.arguments), [["Bold SDK - Logging event 'video_progress'"]]);
   const legacy = requests.find(req => req.body.usr);
   assert.equal(legacy.url, '/api/v1/event');
   assert.match(legacy.body.usr, /^[a-z0-9]{30}$/);

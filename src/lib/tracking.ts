@@ -21,8 +21,7 @@ export function trackEngagement(client: ApiClient) {
         watched_seconds: options.watchedSeconds,
       });
     } catch {
-      // Do not log Axios errors: they can contain authorization headers and viewer data.
-      console.error("Bold SDK - Failed to track engagement");
+      // Best effort. Transport errors may contain credentials and viewer data.
     }
   };
 }
@@ -62,9 +61,10 @@ function sendEvent(
     time: data?.currentTime || undefined,
   };
 
-  if (debug) console.log(`Bold SDK - Logging event '${eventName}'`, payload);
+  if (debug) console.log(`Bold SDK - Logging event '${eventName}'`);
 
-  client.post("/event", payload);
+  // Fire-and-forget calls must not surface a rejected transport promise in the host.
+  void client.post("/event", payload).catch(() => {});
 }
 
 const [throttledSendEvent] = throttle(sendEvent, 5000);
