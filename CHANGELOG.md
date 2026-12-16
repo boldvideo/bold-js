@@ -1,5 +1,15 @@
 # @boldvideo/bold-js
 
+## 3.7.0
+
+### Minor Changes
+
+- 913f6ab: Add `viewers.findOrCreate` for external IDs, viewer profile and notification fields on creation, and paginated viewer listing. Fetch timed captions with `videos.getTranscriptVtt`. Progress saves now report `rateLimited`, and `completeProgress` and `resetProgress` control completion explicitly. Configure timeout, cancellation and Node redirect limits on the client or individual video and viewer calls.
+
+### Patch Changes
+
+- 913f6ab: Stop writing request failures and response content to the console. Callers still receive request errors and HTTP status codes. Analytics debug output now includes only the event name.
+
 ## 3.6.0
 
 ### Minor Changes
