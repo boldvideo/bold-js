@@ -81,6 +81,8 @@ async function browserUsage(): Promise<void> {
     detail.messages.find(message => message.id === hit.messageId);
   }
   const { groups } = await ai.searchUnified({ query: 'budget', sources: ['moments', 'attachments'] });
+  const seekTime: number | null | undefined = groups.videos?.items[0]?.startSeconds;
+  void seekTime;
   groups.moments?.items[0]?.startSeconds.toFixed();
   groups.attachments?.items[0]?.attachmentId.toUpperCase();
   // @ts-expect-error Browser identity comes from the signed token.

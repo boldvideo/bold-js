@@ -866,6 +866,7 @@ export interface HistorySearchResult {
 export interface VideoHit extends KeywordHit {
   type: 'video';
   videoId: string;
+  startSeconds: number | null;
 }
 
 export interface MomentHit extends KeywordHit {

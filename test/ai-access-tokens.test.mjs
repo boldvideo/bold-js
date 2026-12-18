@@ -161,6 +161,14 @@ test('a server passes current grants and sends the starter only on the first tur
   assert.deepEqual(requests[3].body, { query: 'plan' });
   assert.deepEqual(requests[4].body.starter, options.starter);
   assert.equal(requests[5].body.starter, undefined);
+  handler = (_req, res) => json(res, 200, { groups: {
+    videos: { available: true, items: [{ video_id: 'v', start_seconds: 0 }], has_more: false },
+    attachments: { available: false, items: [], has_more: false },
+  } });
+  const { groups } = await ai.searchUnified({ ...scope, query: 'plan' });
+  assert.deepEqual(requests[6].body, { query: 'plan', viewer: 'alice', access });
+  assert.equal(groups.videos.items[0].startSeconds, 0);
+  assert.equal(groups.attachments.available, false);
 });
 
 test('createClient validates arguments for API key and getAccessToken modes', () => {
