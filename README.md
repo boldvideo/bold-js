@@ -1248,6 +1248,58 @@ AI is 403 (`feature_disabled`). When `createClient` is configured with
 queries the token-scoped conversation list (`GET /api/v1/ai/chat`) automatically.
 To delete a library conversation, call `bold.ai.deleteConversation(conversationId, options?)`.
 
+### Find and reopen a conversation
+
+Use the history methods on deployments that support viewer history. A signed
+client gets its viewer and grants from the token. Use a fresh client or clear
+its token when the signed-in viewer changes.
+
+```typescript
+const { ai } = createClient({ getAccessToken });
+const recent = await ai.listHistory({ limit: 20 });
+const { items } = await ai.searchHistory({ query: 'runway' });
+const hit = items[0];
+if (hit) {
+  const thread = await ai.getHistory(hit.conversationId);
+  const message = thread.messages.find(m => m.id === hit.messageId);
+  // Show the whole thread for a title match. Render excerpts as plain text.
+}
+```
+
+For another page, pass `recent.pagination.nextCursor` as `cursor` when present.
+Use `videoId` to filter by a direct lesson or a library chat's first focus.
+Check `thread.canContinue` before offering a reply. Reading an older thread
+and continuing it have separate access checks.
+Send `starter` on a new chat to record how it began, for example
+`{ kind: 'learning_tool', tool: 'quiz' }`. Older chats may have no starter.
+
+On a trusted server, pass a verified server credential to `createClient` and
+include both `viewer` and `access` on each personal read. Resolve them from the
+authenticated session and current permissions. Keep that key on the server.
+
+```typescript
+const history = await serverBold.ai.listHistory({ viewer, access, limit: 10 });
+const results = await serverBold.ai.searchHistory({ viewer, access, query: 'runway' });
+```
+
+### Search conversations and the library together
+
+`ai.searchUnified` returns separate keyword groups without generating an answer.
+Omit `sources` to request all available groups. A public library request has no
+personal results. Each group reports `available` and `hasMore`. To page a single
+group, request just that source with `offset` and `limit`.
+
+```typescript
+const { groups } = await ai.searchUnified({
+  query: 'runway', sources: ['moments', 'conversations'], preview: true,
+});
+const time = groups.moments?.items[0]?.startSeconds;
+```
+
+For an intentional library submission, send `preview: false` and a unique
+`requestId`. Reuse that ID on retries. All four methods accept an abort signal
+in the options object. A denied read should stay denied when access changes.
+
 ### Rate an AI Answer
 
 Use the optional `messageId` from a non-streaming `AIResponse` or a streaming

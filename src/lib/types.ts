@@ -560,6 +560,8 @@ export interface AIRetrievalResponse {
  */
 export interface ChatOptions {
   prompt: string;
+  /** The action that started a new conversation. Ignored for follow-ups. */
+  starter?: ChatStarter;
   /** Cancels the HTTP request and response body when aborted. */
   signal?: AbortSignal;
   /** UUID for analytics deduplication. Reuse on retries; generate a new UUID for each intentional action. */
@@ -774,6 +776,10 @@ export interface ConversationSummary {
   status: string;
   messageCount: number;
   video: ConversationVideo | null;
+  focusVideo?: ConversationVideo | null;
+  /** Initial playhead in seconds, when the first focused video is available. */
+  currentTime?: number | null;
+  starter?: ChatStarter | { kind: 'unknown'; tool?: null };
   createdAt: string;
   updatedAt: string;
   channel: NonNullable<ChatOptions['channel']>;
@@ -802,6 +808,98 @@ export interface TokenListConversationsOptions {
   limit?: number;
   /** Defaults to 0; the server enforces a minimum of 0. */
   offset?: number;
+}
+
+export type ChatStarter =
+  | { kind: 'question' | 'suggested_question'; tool?: null }
+  | { kind: 'learning_tool'; tool: 'summary' | 'key_points' | 'quiz' | 'explain' };
+
+/** Pass both fields on the server. Signed clients derive both from the token. */
+export interface HistoryScope {
+  viewer: string;
+  access: ChatAccess;
+}
+
+export interface HistoryOptions {
+  limit?: number;
+  /** Pass pagination.nextCursor from the preceding page with the same filters. */
+  cursor?: string;
+  videoId?: string;
+  signal?: AbortSignal;
+}
+
+export interface HistoryPage {
+  conversations: ConversationSummary[];
+  pagination: { limit: number; hasMore: boolean; nextCursor: string | null };
+}
+
+export interface HistoryDetail extends Omit<ConversationSummary, 'preview'> {
+  canContinue: boolean;
+  messages: ConversationMessage[];
+}
+
+export interface HistorySearchOptions extends TokenListConversationsOptions {
+  query: string;
+  videoId?: string;
+  signal?: AbortSignal;
+}
+
+interface KeywordHit {
+  id: string;
+  title: string | null;
+  excerpt: string | null;
+}
+
+export interface ConversationHit extends KeywordHit {
+  type: 'conversation';
+  conversationId: string;
+  /** A title match opens the whole conversation. */
+  messageId: string | null;
+  role: 'user' | 'assistant' | null;
+}
+
+export interface HistorySearchResult {
+  items: ConversationHit[];
+  hasMore: boolean;
+}
+
+export interface VideoHit extends KeywordHit {
+  type: 'video';
+  videoId: string;
+}
+
+export interface MomentHit extends KeywordHit {
+  type: 'moment';
+  videoId: string;
+  startSeconds: number;
+}
+
+export interface AttachmentHit extends KeywordHit {
+  type: 'attachment';
+  videoId: string;
+  attachmentId: string;
+}
+
+export interface SearchGroup<T> {
+  available: boolean;
+  items: T[];
+  hasMore: boolean;
+}
+
+export interface UnifiedSearchResult {
+  groups: {
+    videos?: SearchGroup<VideoHit>;
+    moments?: SearchGroup<MomentHit>;
+    attachments?: SearchGroup<AttachmentHit>;
+    conversations?: SearchGroup<ConversationHit>;
+  };
+}
+
+export interface UnifiedSearchOptions extends HistorySearchOptions {
+  sources?: (keyof UnifiedSearchResult['groups'])[];
+  /** Set to false for an intentional library search and supply a stable request ID for retries. */
+  preview?: boolean;
+  requestId?: string;
 }
 
 /** Short-lived signed AI access token returned by POST /api/v1/ai/tokens. */
