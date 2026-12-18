@@ -80,7 +80,9 @@ async function browserUsage(): Promise<void> {
     void canReply;
     detail.messages.find(message => message.id === hit.messageId);
   }
-  const { groups } = await ai.searchUnified({ query: 'budget', sources: ['moments', 'attachments'] });
+  const { groups, interactionId } = await ai.searchUnified({ query: 'budget', sources: ['moments', 'attachments'] });
+  const submitted: string | null = interactionId;
+  void submitted;
   const seekTime: number | null | undefined = groups.videos?.items[0]?.startSeconds;
   void seekTime;
   groups.moments?.items[0]?.startSeconds.toFixed();

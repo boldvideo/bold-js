@@ -1287,7 +1287,7 @@ const results = await serverBold.ai.searchHistory({ viewer, access, query: 'runw
 `ai.searchUnified` returns separate keyword groups without generating an answer.
 Omit `sources` to request all available groups. A public library request has no
 personal results. Each group reports `available` and `hasMore`. To page a single
-group, request just that source with `offset` and `limit`.
+group, request just that source with `offset` and `limit` (up to 50).
 
 ```typescript
 const { groups } = await ai.searchUnified({
@@ -1296,8 +1296,10 @@ const { groups } = await ai.searchUnified({
 const time = groups.moments?.items[0]?.startSeconds;
 ```
 
-For an intentional library submission, send `preview: false` and a unique
-`requestId`. Reuse that ID on retries. All four methods accept an abort signal
+For an intentional library submission, send `preview: false` and a UUID as
+`requestId`. Reuse that ID on retries. The response includes an `interactionId`
+for a recorded search. Previews and personal history searches return `null`.
+All four methods accept an abort signal
 in the options object. A denied read should stay denied when access changes.
 
 ### Rate an AI Answer

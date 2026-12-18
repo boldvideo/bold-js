@@ -888,6 +888,8 @@ export interface SearchGroup<T> {
 }
 
 export interface UnifiedSearchResult {
+  /** Null for previews, conversation-only searches and searches within a video. */
+  interactionId: string | null;
   groups: {
     videos?: SearchGroup<VideoHit>;
     moments?: SearchGroup<MomentHit>;
@@ -898,8 +900,9 @@ export interface UnifiedSearchResult {
 
 export interface UnifiedSearchOptions extends HistorySearchOptions {
   sources?: (keyof UnifiedSearchResult['groups'])[];
-  /** Set to false for an intentional library search and supply a stable request ID for retries. */
+  /** Defaults to true. Set to false when the viewer submits a library search. */
   preview?: boolean;
+  /** Generate one UUID per submission and reuse it on retries. */
   requestId?: string;
 }
 

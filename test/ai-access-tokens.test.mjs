@@ -124,10 +124,12 @@ test('history and grouped keyword searches respect signed identity, cancellation
   assert.equal(requests[0].url, '/api/v1/ai/history/search');
   assert.deepEqual(requests[0].body, { query: 'runway', video_id: 'v', offset: 10 });
   handler = (_req, res) => json(res, 200, {
+    interaction_id: '45579719-737d-4c12-9752-e8b1581ed188',
     groups: { moments: { available: true, items: [{ start_seconds: 45 }], has_more: true } },
   });
   const result = await ai.searchUnified({ ...forged, sources: ['moments'], preview: false, requestId: 'r' });
   assert.equal(result.groups.moments.items[0].startSeconds, 45);
+  assert.equal(result.interactionId, '45579719-737d-4c12-9752-e8b1581ed188');
   assert.equal(requests[1].url, '/api/v1/search/unified');
   assert.deepEqual(requests[1].body, { query: 'runway', sources: ['moments'], preview: false, request_id: 'r' });
   handler = (_req, res) => json(res, 409, { code: 'ai_access_scope_changed' });
