@@ -1,5 +1,11 @@
 # @boldvideo/bold-js
 
+## 3.8.0
+
+### Minor Changes
+
+- 92d5c54: Add opt-in viewer history, direct conversation lookup and keyword search across conversations and library results. Chat accepts an optional first-turn starter. Existing chat, conversation and video search calls stay compatible.
+
 ## 3.7.0
 
 ### Minor Changes
