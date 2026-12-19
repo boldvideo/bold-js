@@ -1,5 +1,9 @@
 import type { AIEvent, AIResponse, AIChatResponse, AIRetrievalResponse, ChatOptions, GetConversationOptions, DeleteConversationOptions, ListConversationsOptions, TokenListConversationsOptions, ConversationList, SearchOptions, RecommendationsOptions, RecommendationsResponse, AskOptions, RecommendOptions, RecommendResponse, Conversation, FeedbackReason, MessageFeedback, ImageInput, MultimodalCapability, AIAccessToken, CreateAIAccessTokenOptions } from './types';
 import { camelizeKeys } from '../util/camelize';
+import type {
+  HistoryOptions, HistoryPage, HistoryDetail, HistoryScope, HistorySearchOptions, HistorySearchResult,
+  UnifiedSearchOptions, UnifiedSearchResult,
+} from './types';
 import { createVoice } from './voice';
 import type { AccessTokenManager } from './ai-access-token';
 
@@ -285,14 +289,18 @@ function appendConversationQueryParams(
 async function getRequest<T>(
   path: string,
   config: AIConfig,
-  options?: GetConversationOptions & Pick<ListConversationsOptions, 'limit' | 'offset'>
+  options?: GetConversationOptions & TokenListConversationsOptions,
+  history?: HistoryOptions
 ): Promise<T> {
   const url = buildURL(config.baseURL, path);
   appendConversationQueryParams(url, options);
+  if (history?.cursor !== undefined) url.searchParams.set('cursor', history.cursor);
+  if (history?.videoId !== undefined) url.searchParams.set('video_id', history.videoId);
 
-  return withAccessTokenRetry(config, undefined, async headers => {
+  return withAccessTokenRetry(config, history?.signal, async headers => {
     const response = await fetch(url, {
       method: 'GET',
+      signal: history?.signal,
       headers: {
         'Accept': 'application/json',
         ...headers,
@@ -604,6 +612,15 @@ export interface AIClient {
    */
   listConversations(options: ListConversationsOptions): Promise<ConversationList>;
 
+  /** List eligible video and library conversations together. */
+  listHistory(options: HistoryOptions & HistoryScope): Promise<HistoryPage>;
+  /** Open a conversation by ID with the viewer's current grants. */
+  getHistory(id: string, options: HistoryScope & { signal?: AbortSignal }): Promise<HistoryDetail>;
+  /** Find a title, question or reply without generating an answer. */
+  searchHistory(options: HistorySearchOptions & HistoryScope): Promise<HistorySearchResult>;
+  /** Omit viewer and access for public library search. */
+  searchUnified(options: UnifiedSearchOptions & (HistoryScope | { viewer?: never; access?: never })): Promise<UnifiedSearchResult>;
+
   /**
    * Delete a library chat conversation by ID.
    * With a `getAccessToken` client, no viewer/access options are required.
@@ -671,8 +688,12 @@ export interface AIClient {
  * AI client returned when `getAccessToken` is configured.
  * `listConversations()` infers the viewer and access grants from the signed token.
  */
-export interface TokenAIClient extends Omit<AIClient, 'listConversations'> {
+export interface TokenAIClient extends Omit<AIClient, 'listConversations' | 'listHistory' | 'getHistory' | 'searchHistory' | 'searchUnified'> {
   listConversations(options?: TokenListConversationsOptions): Promise<ConversationList>;
+  listHistory(options?: HistoryOptions): Promise<HistoryPage>;
+  getHistory(id: string, options?: { signal?: AbortSignal }): Promise<HistoryDetail>;
+  searchHistory(options: HistorySearchOptions): Promise<HistorySearchResult>;
+  searchUnified(options: UnifiedSearchOptions): Promise<UnifiedSearchResult>;
 }
 
 /**
@@ -691,6 +712,7 @@ export function createAI(config: AIConfig): AIClient {
       : basePath;
 
     const body: Record<string, unknown> = { prompt: options.prompt };
+    if (!options.conversationId && options.starter) body.starter = options.starter;
     if (options.requestId !== undefined) body.request_id = options.requestId;
     if (options.channel !== undefined) body.channel = options.channel;
     if (options.clientName !== undefined) body.client_name = options.clientName;
@@ -803,6 +825,39 @@ export function createAI(config: AIConfig): AIClient {
     return getRequest<ConversationList>('ai/conversations', config, options as ListConversationsOptions);
   }
 
+  function historyScope({ viewer, access }: Partial<HistoryScope>): Partial<HistoryScope> {
+    return config.accessToken ? {} : { viewer, access };
+  }
+
+  function listHistory(options: HistoryOptions & Partial<HistoryScope> = {}) {
+    return getRequest<HistoryPage>('ai/history', config, {
+      ...historyScope(options), limit: options.limit,
+    }, options);
+  }
+
+  async function getHistory(id: string, options: Partial<HistoryScope> & { signal?: AbortSignal } = {}) {
+    if (!id || id === '.' || id === '..') throw new Error('A conversation ID is required');
+    return getRequest<HistoryDetail>(`ai/history/${encodeURIComponent(id)}`, config,
+      historyScope(options), { signal: options.signal });
+  }
+
+  function keywordParams(options: HistorySearchOptions & Partial<HistoryScope>) {
+    const { viewer, access } = historyScope(options);
+    const { query, videoId, limit, offset } = options;
+    return { query, video_id: videoId, limit, offset, viewer, ...chatScopeParams({ access }) };
+  }
+
+  function searchHistory(options: HistorySearchOptions & Partial<HistoryScope>) {
+    return jsonRequest<HistorySearchResult>('ai/history/search', keywordParams(options), config, 'POST', options.signal);
+  }
+
+  function searchUnified(options: UnifiedSearchOptions & Partial<HistoryScope>) {
+    const { sources, preview, requestId, signal } = options;
+    return jsonRequest<UnifiedSearchResult>('search/unified', {
+      ...keywordParams(options), sources, preview, request_id: requestId,
+    }, config, 'POST', signal);
+  }
+
   async function deleteConversation(conversationId: string, options?: DeleteConversationOptions): Promise<void> {
     if (!conversationId) {
       throw new Error('conversationId is required');
@@ -866,6 +921,10 @@ export function createAI(config: AIConfig): AIClient {
     recommend: recommend as AIClient['recommend'],
     getConversation,
     listConversations: listConversations as AIClient['listConversations'],
+    listHistory,
+    getHistory,
+    searchHistory,
+    searchUnified,
     deleteConversation,
     createAccessToken,
     clearAccessToken,

@@ -69,6 +69,16 @@ test('listConversations sends an authenticated GET and preserves the full cameli
   });
 });
 
+test('legacy conversation reads ignore history filters on shared options', async () => {
+  const options = { viewer: 'viewer', cursor: 'next', videoId: 'v', signal: AbortSignal.abort() };
+  await ai.listConversations(options);
+  await ai.getConversation('c', options);
+  assert.deepEqual(requests.map(r => r.url), [
+    '/api/v1/ai/conversations?viewer=viewer',
+    '/api/v1/ai/chat/c?viewer=viewer',
+  ]);
+});
+
 test('listConversations rejects viewer_not_found with AIAPIError', async () => {
   await assert.rejects(ai.listConversations({ viewer: 'missing-viewer' }), error => {
     assert.ok(error instanceof AIAPIError);

@@ -78,6 +78,101 @@ for (const declaration of ['index.d.ts', 'index.d.cts']) {
   });
 }
 
+test('signed history uses a single mixed page, one refresh and direct detail', async () => {
+  let token = 0;
+  const { ai } = createClient('public-key', { baseURL, getAccessToken: () => 'bat_' + ++token });
+  handler = (_req, res, record) => {
+    if (requests.length === 1) return json(res, 401, {});
+    if (record.url.endsWith('/c2')) {
+      return json(res, 200, { conversation_id: 'c2', can_continue: false, messages: [{ id: 'm', content: 'Answer' }] });
+    }
+    json(res, 200, {
+      conversations: [
+        { conversation_id: 'c1', video: { id: 'v' }, title: null },
+        { conversation_id: 'c2', focus_video: { id: 'v' }, current_time: 0, starter: { kind: 'learning_tool', tool: 'quiz' } },
+      ],
+      pagination: { next_cursor: 'next', limit: 2, has_more: true },
+    });
+  };
+  const forged = { viewer: 'ignored', access: { answer: ['ignored'] } };
+  const page = await ai.listHistory({ ...forged, videoId: 'v', limit: 2, cursor: 'a+b' });
+  assert.equal(page.conversations[0].title, null);
+  assert.equal(page.conversations[0].starter, undefined);
+  assert.equal(page.conversations[1].focusVideo.id, 'v');
+  assert.equal(page.conversations[1].starter.tool, 'quiz');
+  assert.equal(page.pagination.hasMore, true);
+  assert.equal(page.pagination.nextCursor, 'next');
+  assert.equal(page.conversations[1].currentTime, 0);
+  const thread = await ai.getHistory('c2', forged);
+  assert.equal(thread.messages[0].id, 'm');
+  assert.equal(thread.canContinue, false);
+  assert.deepEqual(requests.map(r => [r.method, r.url, r.headers.authorization]), [
+    ['GET', '/api/v1/ai/history?limit=2&cursor=a%2Bb&video_id=v', 'Bearer bat_1'],
+    ['GET', '/api/v1/ai/history?limit=2&cursor=a%2Bb&video_id=v', 'Bearer bat_2'],
+    ['GET', '/api/v1/ai/history/c2', 'Bearer bat_2'],
+  ]);
+});
+
+test('history and grouped keyword searches respect signed identity, cancellation and denials', async () => {
+  const { ai } = createClient('public-key', { baseURL, getAccessToken: () => 'bat_viewer' });
+  const forged = { query: 'runway', viewer: 'ignored', access: { answer: ['ignored'] } };
+  handler = (_req, res) => json(res, 200, {
+    items: [{ conversation_id: 'c', message_id: 'm', role: 'assistant' }], has_more: false,
+  });
+  const hits = await ai.searchHistory({ ...forged, videoId: 'v', offset: 10 });
+  assert.equal(hits.items[0].messageId, 'm');
+  assert.equal(requests[0].url, '/api/v1/ai/history/search');
+  assert.deepEqual(requests[0].body, { query: 'runway', video_id: 'v', offset: 10 });
+  handler = (_req, res) => json(res, 200, {
+    interaction_id: '45579719-737d-4c12-9752-e8b1581ed188',
+    groups: { moments: { available: true, items: [{ start_seconds: 45 }], has_more: true } },
+  });
+  const result = await ai.searchUnified({ ...forged, sources: ['moments'], preview: false, requestId: 'r' });
+  assert.equal(result.groups.moments.items[0].startSeconds, 45);
+  assert.equal(result.interactionId, '45579719-737d-4c12-9752-e8b1581ed188');
+  assert.equal(requests[1].url, '/api/v1/search/unified');
+  assert.deepEqual(requests[1].body, { query: 'runway', sources: ['moments'], preview: false, request_id: 'r' });
+  handler = (_req, res) => json(res, 409, { code: 'ai_access_scope_changed' });
+  await assert.rejects(ai.getHistory('c'), isAccessScopeChangedError);
+  handler = (_req, res) => json(res, 403, {});
+  await assert.rejects(ai.searchUnified(forged), { status: 403 });
+  const abort = new AbortController();
+  abort.abort();
+  await assert.rejects(ai.listHistory({ signal: abort.signal }), { name: 'AbortError' });
+  await assert.rejects(ai.searchHistory({ ...forged, signal: abort.signal }), { name: 'AbortError' });
+  assert.equal(requests.length, 4);
+  assert.ok(requests.every(r => r.headers.authorization === 'Bearer bat_viewer'));
+});
+
+test('a server passes current grants and sends the starter only on the first turn', async () => {
+  const { ai } = createClient('server-key', { baseURL });
+  const scope = { viewer: 'alice', access: { mention: [{ collectionId: 'course' }] } };
+  await ai.listHistory(scope);
+  await ai.getHistory('c', { viewer: 'alice', access: {} });
+  await ai.searchHistory({ query: 'budget', ...scope });
+  await ai.searchUnified({ query: 'plan' });
+  const options = { prompt: 'Quiz me', starter: { kind: 'learning_tool', tool: 'quiz' }, stream: false };
+  await ai.chat(options);
+  await ai.chat({ ...options, conversationId: 'c' });
+  const access = { mention: [{ collection_id: 'course' }] };
+  const params = new URL(requests[0].url, baseURL).searchParams;
+  assert.equal(params.get('viewer'), 'alice');
+  assert.deepEqual(JSON.parse(params.get('access')), access);
+  assert.equal(new URL(requests[1].url, baseURL).searchParams.get('access'), '{}');
+  assert.deepEqual(requests[2].body, { viewer: 'alice', access, query: 'budget' });
+  assert.deepEqual(requests[3].body, { query: 'plan' });
+  assert.deepEqual(requests[4].body.starter, options.starter);
+  assert.equal(requests[5].body.starter, undefined);
+  handler = (_req, res) => json(res, 200, { groups: {
+    videos: { available: true, items: [{ video_id: 'v', start_seconds: 0 }], has_more: false },
+    attachments: { available: false, items: [], has_more: false },
+  } });
+  const { groups } = await ai.searchUnified({ ...scope, query: 'plan' });
+  assert.deepEqual(requests[6].body, { query: 'plan', viewer: 'alice', access });
+  assert.equal(groups.videos.items[0].startSeconds, 0);
+  assert.equal(groups.attachments.available, false);
+});
+
 test('createClient validates arguments for API key and getAccessToken modes', () => {
   assert.throws(() => createClient(''), /API key is missing or invalid/);
   assert.throws(() => createClient({}), /API key or getAccessToken is missing or invalid/);

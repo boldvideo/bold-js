@@ -36,8 +36,10 @@ async function useConversations(): Promise<void> {
     }
     // @ts-expect-error A conversation may have no video.
     summary.video.id;
-    // @ts-expect-error Only shipped response fields are exposed.
-    summary.focusVideo;
+    const focus: ConversationVideo | null | undefined = summary.focusVideo;
+    // @ts-expect-error A library conversation may have no focus.
+    summary.focusVideo.id;
+    void focus;
     void [channel, scope, title, preview, client, count, id, status, createdAt, updatedAt];
   }
   // @ts-expect-error Viewer is required.

@@ -18,6 +18,15 @@ import {
 const serverClient: BoldClient = createClient('server-api-key');
 
 async function serverMinting(): Promise<AIAccessToken> {
+  const scope = { viewer: 'viewer-1', access: { answer: ['course'] } };
+  await serverClient.ai.listHistory(scope);
+  await serverClient.ai.getHistory('c', scope);
+  await serverClient.ai.searchHistory({ ...scope, query: 'budget' });
+  await serverClient.ai.searchUnified({ query: 'budget' });
+  // @ts-expect-error A trusted viewer read needs explicit current grants.
+  await serverClient.ai.listHistory({ viewer: 'viewer-1' });
+  // @ts-expect-error A personal search also needs current grants.
+  await serverClient.ai.searchUnified({ viewer: 'viewer-1', query: 'budget' });
   const options: CreateAIAccessTokenOptions = {
     viewer: 'viewer-1',
     access: {
@@ -58,6 +67,32 @@ const hybridClient: BoldTokenClient = createClient('public-api-key', {
 
 async function browserUsage(): Promise<void> {
   const ai: TokenAIClient = browserClient.ai;
+  const page = await ai.listHistory({ videoId: 'v', limit: 5 });
+  const first = page.conversations[0];
+  if (page.pagination.nextCursor) await ai.listHistory({ cursor: page.pagination.nextCursor, videoId: 'v' });
+  // @ts-expect-error History pages use cursors.
+  await ai.listHistory({ offset: 1 });
+  if (first?.starter?.kind === 'learning_tool') first.starter.tool.toUpperCase();
+  const matches = await ai.searchHistory({ query: 'budget', offset: 5 });
+  for (const hit of matches.items) {
+    const detail = await ai.getHistory(hit.conversationId);
+    const canReply: boolean = detail.canContinue;
+    void canReply;
+    detail.messages.find(message => message.id === hit.messageId);
+  }
+  const { groups, interactionId } = await ai.searchUnified({ query: 'budget', sources: ['moments', 'attachments'] });
+  const submitted: string | null = interactionId;
+  void submitted;
+  const seekTime: number | null | undefined = groups.videos?.items[0]?.startSeconds;
+  void seekTime;
+  groups.moments?.items[0]?.startSeconds.toFixed();
+  groups.attachments?.items[0]?.attachmentId.toUpperCase();
+  // @ts-expect-error Browser identity comes from the signed token.
+  await ai.listHistory({ viewer: 'other' });
+  // @ts-expect-error Browser grants come from the signed token.
+  await ai.searchUnified({ query: 'budget', access: {} });
+  // @ts-expect-error A learning tool needs its action.
+  await ai.chat({ prompt: 'Quiz me', starter: { kind: 'learning_tool' } });
   const page1: ConversationList = await ai.listConversations();
   const listOpts: TokenListConversationsOptions = { limit: 10, offset: 0 };
   const page2: ConversationList = await ai.listConversations(listOpts);

@@ -533,6 +533,10 @@ to interrupt a pending read.
 - `bold.ai.recommendations(options: RecommendationsOptions)` - Topic-based video recommendations
 - `bold.ai.getConversation(id: string, options?: GetConversationOptions)` - Retrieve history; optional viewer/access/focus for bound conversations, or no options needed when using `getAccessToken`
 - `bold.ai.listConversations(options?: ListConversationsOptions | TokenListConversationsOptions): Promise<ConversationList>` - List a viewer's conversations, newest first; requires `viewer` with a server API key (`GET /api/v1/ai/conversations`), or accepts optional `{ limit, offset }` with a `getAccessToken` client (`GET /api/v1/ai/chat`)
+- `bold.ai.listHistory(options?)` returns a `HistoryPage` of eligible library and video conversations. Pass `pagination.nextCursor` as `cursor` with the same filters to read the next page.
+- `bold.ai.getHistory(id, options?)` returns a `HistoryDetail` with messages and `canContinue`. Check it before offering a reply.
+- `bold.ai.searchHistory(options)` searches the viewer's conversation titles, questions and replies. Each `ConversationHit` has a `conversationId` and a nullable `messageId`.
+- `bold.ai.searchUnified(options)` returns keyword groups for videos, moments, attachments and conversations. Each requested group has `available`, `items` and `hasMore`. No answer is generated.
 - `bold.ai.deleteConversation(id: string, options?: DeleteConversationOptions): Promise<void>` - Delete a library conversation (`DELETE /api/v1/ai/chat/:id`)
 - `bold.ai.createAccessToken(options: CreateAIAccessTokenOptions): Promise<AIAccessToken>` - Server-only: mint a short-lived signed AI access token (`bat_...`) via `POST /api/v1/ai/tokens`
 - `bold.ai.clearAccessToken(): void` / `bold.ai.refreshAccessToken(): Promise<string>` - Clear or force-refresh the cached token from `getAccessToken`
@@ -863,6 +867,7 @@ union lists known events only. Parsing stops at `message_complete` or `error`.
 ```typescript
 {
   prompt: string;              // Required
+  starter?: ChatStarter;       // First turn only, ignored on follow-ups
   signal?: AbortSignal;        // Cancel the HTTP request and response body
   focus?: ChatFocus;           // { videoId: string; currentTime?: number }
   requestId?: string;           // UUID per intentional action; reuse on retries
@@ -926,6 +931,9 @@ interface ConversationSummary {
   status: string;
   messageCount: number;
   video: ConversationVideo | null;
+  focusVideo?: ConversationVideo | null;
+  currentTime?: number | null;
+  starter?: ChatStarter | { kind: 'unknown'; tool?: null };
   createdAt: string;
   updatedAt: string;
   channel: NonNullable<ChatOptions['channel']>;
@@ -952,6 +960,26 @@ code or trust a caller-supplied viewer without authenticating it on your server.
 HTTP failures throw AIAPIError: 400 viewer_required, 404 viewer_not_found,
 403 feature_disabled or 403 verified_ai_route_unsupported. Verified AI access keys
 cannot use this route.
+
+### Viewer history and keyword search
+
+The four new methods above accept an AbortSignal as `signal`. Signed clients
+derive the viewer and permissions from `getAccessToken`. Clear the cached token
+on sign-out. With a trusted server credential, pass a `HistoryScope` containing
+both `viewer` and `access` from the authenticated session for each personal
+request. Omit both for public library search. Never retry a denial with broader
+permissions.
+
+Use `listHistory({ limit, cursor, videoId })` for one video or omit `videoId`
+for all eligible conversations. Both search methods take `query` and optional
+`videoId`, `limit` and `offset`. Pass `sources` to `searchUnified` to request
+specific groups. Previews default to true. For a submitted library search, send
+`preview: false` and a new UUID as `requestId`. Reuse it for retries. The
+returned `interactionId` is null for previews and history-only searches.
+
+`ChatStarter` accepts `{ kind: 'question' }`, `{ kind: 'suggested_question' }`
+or `{ kind: 'learning_tool', tool: 'summary' | 'key_points' | 'quiz' | 'explain' }`.
+Older conversations may have an unknown or missing starter.
 
 ### SearchOptions
 
