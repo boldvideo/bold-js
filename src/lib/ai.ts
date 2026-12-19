@@ -289,17 +289,18 @@ function appendConversationQueryParams(
 async function getRequest<T>(
   path: string,
   config: AIConfig,
-  options?: GetConversationOptions & TokenListConversationsOptions & HistoryOptions
+  options?: GetConversationOptions & TokenListConversationsOptions,
+  history?: HistoryOptions
 ): Promise<T> {
   const url = buildURL(config.baseURL, path);
   appendConversationQueryParams(url, options);
-  if (options?.cursor !== undefined) url.searchParams.set('cursor', options.cursor);
-  if (options?.videoId !== undefined) url.searchParams.set('video_id', options.videoId);
+  if (history?.cursor !== undefined) url.searchParams.set('cursor', history.cursor);
+  if (history?.videoId !== undefined) url.searchParams.set('video_id', history.videoId);
 
-  return withAccessTokenRetry(config, options?.signal, async headers => {
+  return withAccessTokenRetry(config, history?.signal, async headers => {
     const response = await fetch(url, {
       method: 'GET',
-      signal: options?.signal,
+      signal: history?.signal,
       headers: {
         'Accept': 'application/json',
         ...headers,
@@ -829,17 +830,15 @@ export function createAI(config: AIConfig): AIClient {
   }
 
   function listHistory(options: HistoryOptions & Partial<HistoryScope> = {}) {
-    const { limit, cursor, videoId, signal } = options;
     return getRequest<HistoryPage>('ai/history', config, {
-      ...historyScope(options), limit, cursor, videoId, signal,
-    });
+      ...historyScope(options), limit: options.limit,
+    }, options);
   }
 
   async function getHistory(id: string, options: Partial<HistoryScope> & { signal?: AbortSignal } = {}) {
     if (!id || id === '.' || id === '..') throw new Error('A conversation ID is required');
-    return getRequest<HistoryDetail>(`ai/history/${encodeURIComponent(id)}`, config, {
-      ...historyScope(options), signal: options.signal,
-    });
+    return getRequest<HistoryDetail>(`ai/history/${encodeURIComponent(id)}`, config,
+      historyScope(options), { signal: options.signal });
   }
 
   function keywordParams(options: HistorySearchOptions & Partial<HistoryScope>) {
